@@ -296,11 +296,34 @@ impl Store {
         if p.revision != revision {
             return Err(Error::Conflict);
         }
+        crate::daemon::Client::default().protect(id)?;
         catalog.profiles.retain(|p| p.id != id);
         if catalog.selected == Some(id) {
             catalog.selected = None;
         }
         self.save(&catalog)
+    }
+
+    /// Hold the catalog lock until the daemon has durably registered its pin.
+    /// The daemon never reads the user store, so there is no reverse lock edge.
+    pub fn with_profile<T>(
+        &self,
+        id: Option<Uuid>,
+        revision: Option<u64>,
+        callback: impl FnOnce(&Profile) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let _lock = self.lock()?;
+        let catalog = self.load()?;
+        let id = id.or(catalog.selected).ok_or(Error::NotFound)?;
+        let profile = catalog
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or(Error::NotFound)?;
+        if revision.is_some_and(|rev| rev != profile.revision) {
+            return Err(Error::Conflict);
+        }
+        callback(profile)
     }
 
     /// Selection persists preference only. It never means an active connection.

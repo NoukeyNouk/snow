@@ -47,7 +47,7 @@ fn stdin_import_select_list_and_remove_work_across_processes() {
     assert_eq!(list[0]["selected"], true);
     let status = run(&temp, &["status"], "");
     let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
-    assert_eq!(status["network"], "not_implemented");
+    assert_eq!(status["network"], "daemon_unavailable");
     assert_eq!(status["selected_profile"], id);
     assert!(
         run(&temp, &["profiles", "remove", id, "1"], "")
@@ -81,12 +81,12 @@ fn rejected_input_and_argv_never_echo_secret() {
 }
 
 #[test]
-fn network_commands_are_not_simulated() {
+fn unavailable_daemon_does_not_simulate_connection() {
     let temp = Temp::new();
     for command in ["connect", "disconnect", "launch"] {
         assert!(!run(&temp, &[command], "").status.success());
     }
-    assert!(!temp.data().exists());
+    assert!(!temp.data().join("profiles.json").exists());
 }
 
 #[test]

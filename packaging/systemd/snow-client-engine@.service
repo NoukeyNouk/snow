@@ -1,0 +1,23 @@
+[Unit]
+Description=Snow Client sing-box engine for owner %i
+BindsTo=snow-clientd.service
+After=snow-clientd.service
+
+[Service]
+Type=exec
+User=snow-client-engine
+Group=snow-client-engine
+LoadCredential=profile.json:/run/snow-client/state/engine.json
+ExecStartPre=/usr/bin/sing-box check -c %d/profile.json
+ExecStart=/usr/bin/sing-box run -c %d/profile.json
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+UMask=0077
+StandardOutput=null
+StandardError=null
+TimeoutStopSec=5
