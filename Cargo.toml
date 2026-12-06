@@ -1,0 +1,18 @@
+[package]
+name = "snow-client"
+version = "0.1.0-dev"
+edition = "2024"
+rust-version = "1.89"
+description = "Linux per-application VPN client: offline profile management"
+publish = false
+
+[dependencies]
+base64 = "=0.22.1"
+libc = "=0.2.189"
+percent-encoding = "=2.3.2"
+rpassword = "=7.5.5"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"
+signal-hook = "=0.4.6"
+url = "=2.5.8"
+uuid = { version = "=1.26.1", features = ["v4", "serde"] }

@@ -3,4 +3,7 @@
 /.snow-client/
 *.log
 *.tmp
+profiles.json
+catalog.lock
+__pycache__/
 .DS_Store
