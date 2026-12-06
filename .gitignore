@@ -1,0 +1,6 @@
+/target/
+/.local-stage/
+/.snow-client/
+*.log
+*.tmp
+.DS_Store
