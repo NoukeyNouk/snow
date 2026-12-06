@@ -8,7 +8,7 @@ use std::{
     collections::HashSet,
     fs::{self, DirBuilder, File, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Component, Path, PathBuf},
 };
 use uuid::Uuid;
@@ -45,10 +45,23 @@ impl Store {
                 Component::RootDir | Component::Normal(_) => path.push(component.as_os_str()),
                 _ => return Err(Error::UnsafeStorage),
             }
-            if let Err(e) = DirBuilder::new().mode(0o700).create(&path)
-                && e.kind() != std::io::ErrorKind::AlreadyExists
-            {
-                return Err(Error::Storage);
+            match DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => {
+                    let meta = fs::symlink_metadata(&path).map_err(|_| Error::Storage)?;
+                    if !meta.is_dir() || meta.uid() != uid() {
+                        return Err(Error::UnsafeStorage);
+                    }
+                    // Only our newly-created directory, inside a previously checked parent.
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
+                        .map_err(|_| Error::Storage)?;
+                    if let Some(parent) = path.parent() {
+                        File::open(parent)
+                            .and_then(|dir| dir.sync_all())
+                            .map_err(|_| Error::Storage)?;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(_) => return Err(Error::Storage),
             }
             let meta = fs::symlink_metadata(&path).map_err(|_| Error::Storage)?;
             let writable = meta.mode() & 0o022 != 0;
@@ -70,22 +83,33 @@ impl Store {
     }
 
     fn private_file(&self, name: &str, create: bool) -> Result<File, Error> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(create)
-            .create(create)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-            .open(self.root.join(name))
-            .map_err(|e| {
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    Error::NotFound
-                } else if e.raw_os_error() == Some(libc::ELOOP) {
-                    Error::UnsafeStorage
-                } else {
-                    Error::Storage
+        let path = self.root.join(name);
+        let file = loop {
+            let mut options = OpenOptions::new();
+            options
+                .read(true)
+                .write(create)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
+            match options.open(&path) {
+                Ok(file) => break file,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
+                    match options.create_new(true).mode(0o600).open(&path) {
+                        Ok(file) => {
+                            file.set_permissions(fs::Permissions::from_mode(0o600))
+                                .map_err(|_| Error::Storage)?;
+                            break file;
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                        Err(_) => return Err(Error::Storage),
+                    }
                 }
-            })?;
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NotFound),
+                Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+                    return Err(Error::UnsafeStorage);
+                }
+                Err(_) => return Err(Error::Storage),
+            }
+        };
         let meta = file.metadata().map_err(|_| Error::Storage)?;
         if !meta.is_file()
             || meta.uid() != uid()
@@ -162,6 +186,8 @@ impl Store {
                 .open(&path)
                 .map_err(|_| Error::Storage)?;
             created = true;
+            temp.set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(|_| Error::Storage)?;
             temp.write_all(&bytes).map_err(|_| Error::Storage)?;
             temp.sync_all().map_err(|_| Error::Storage)?;
             fs::rename(&path, self.root.join("profiles.json")).map_err(|_| Error::Storage)?;
@@ -196,6 +222,9 @@ impl Store {
         let name = name.unwrap_or(imported.name);
         validate_name(&name)?;
         imported.connection.validate()?;
+        if !imported.connection.safe_label(&name) {
+            return Err(Error::InvalidName);
+        }
         let _lock = self.lock()?;
         let mut catalog = self.load()?;
         if catalog.profiles.len() >= MAX_PROFILES {
@@ -216,6 +245,9 @@ impl Store {
     pub fn rename(&self, id: Uuid, revision: u64, name: String) -> Result<(), Error> {
         validate_name(&name)?;
         self.edit(id, revision, |p| {
+            if !p.connection.safe_label(&name) {
+                return Err(Error::InvalidName);
+            }
             p.name = name;
             Ok(())
         })
@@ -224,6 +256,9 @@ impl Store {
     pub fn replace(&self, id: Uuid, revision: u64, imported: ImportedProfile) -> Result<(), Error> {
         imported.connection.validate()?;
         self.edit(id, revision, |p| {
+            if !imported.connection.safe_label(&p.name) {
+                return Err(Error::InvalidName);
+            }
             p.connection = imported.connection;
             Ok(())
         })

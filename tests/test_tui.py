@@ -106,6 +106,35 @@ class TuiTests(unittest.TestCase):
             finally:
                 terminal.close()
 
+    def test_sigterm_restores_echo_during_hidden_input(self):
+        with tempfile.TemporaryDirectory(prefix="snow-client-pty-") as tmp:
+            terminal = Terminal(Path(tmp) / "data")
+            try:
+                terminal.until("> ")
+                terminal.send("2\n")
+                terminal.until("VPN URI (ввод скрыт): ")
+                os.kill(terminal.pid, signal.SIGTERM)
+                self.assertNotEqual(os.waitstatus_to_exitcode(terminal.wait()), 0)
+                self.assertTrue(termios.tcgetattr(terminal.fd)[3] & termios.ECHO)
+            finally:
+                terminal.close()
+
+    def test_oversized_hidden_paste_is_bounded_and_echo_is_restored(self):
+        with tempfile.TemporaryDirectory(prefix="snow-client-pty-") as tmp:
+            terminal = Terminal(Path(tmp) / "data")
+            try:
+                terminal.until("> ")
+                terminal.send("2\n")
+                terminal.until("VPN URI (ввод скрыт): ")
+                terminal.send("a" * (16 * 1024 + 1))
+                terminal.until("limit_exceeded")
+                self.assertTrue(termios.tcgetattr(terminal.fd)[3] & termios.ECHO)
+                terminal.until("> ")
+                terminal.send("0\n")
+                self.assertEqual(os.waitstatus_to_exitcode(terminal.wait()), 0)
+            finally:
+                terminal.close()
+
 
 if __name__ == "__main__":
     unittest.main()

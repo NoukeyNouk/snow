@@ -108,7 +108,6 @@ fn dangerous_ambiguous_or_unsupported_inputs_fail_without_echo() {
         v.replace(":443?", ":0?"),
         format!("{v}&unknown=SYNTHETIC_PASSWORD"),
         format!("{v}&sni=%FF"),
-        format!("{v}#bad%1Bname"),
         format!("{v}#bad%name"),
         format!("{v}\n"),
         "hysteria2://pw@example.invalid?obfs-password=orphan".into(),
@@ -120,6 +119,58 @@ fn dangerous_ambiguous_or_unsupported_inputs_fail_without_echo() {
         assert!(!err.to_string().contains("SYNTHETIC_PASSWORD"));
         assert!(!format!("{err:?}").contains("11111111-2222"));
     }
+}
+
+#[test]
+fn raw_authority_is_checked_before_url_normalization() {
+    match parse_uri("hy2://alice:@example.invalid")
+        .unwrap()
+        .connection
+    {
+        Connection::Hysteria2 { password, .. } => assert_eq!(password.expose(), "alice:"),
+        _ => panic!("wrong protocol"),
+    }
+    for uri in [
+        "hy2://pw@example.invalid:",
+        "hy2://pw@example.invalid/discarded/%2e%2e",
+        "hy2://p@ss@example.invalid",
+        "hy2://pw@%65xample.invalid",
+        "hy2://pw@[2001:db8::1]:",
+        "vless://11111111-2222-4333-8444-555555555555:@example.invalid:443?security=tls",
+    ] {
+        assert!(parse_uri(uri).is_err());
+    }
+}
+
+#[test]
+fn unsafe_or_long_uri_labels_fall_back_without_blocking_connections() {
+    for label in [
+        "SYNTHETIC_PASSWORD".into(),
+        "hy2%3A%2F%2FSYNTHETIC_PASSWORD%40example.invalid".into(),
+        "x".repeat(81),
+        "name%E2%80%AEend".into(),
+        "bad%1Bname".into(),
+    ] {
+        let imported =
+            parse_uri(&format!("hy2://SYNTHETIC_PASSWORD@example.invalid#{label}")).unwrap();
+        assert_eq!(imported.name, "hysteria2 профиль");
+    }
+    assert_eq!(parse_uri(HY2).unwrap().name, "Test");
+    let v = VLESS.replace("#Vless", "#11111111-2222-4333-8444-555555555555");
+    assert_eq!(parse_uri(&v).unwrap().name, "vless профиль");
+    let h = "hy2://alice:PRIVATE_PART@example.invalid?obfs=salamander&obfs-password=OBFS_SECRET#PRIVATE_PART";
+    assert_eq!(parse_uri(h).unwrap().name, "hysteria2 профиль");
+    assert_eq!(
+        parse_uri(&h.replace("#PRIVATE_PART", "#OBFS_SECRET"))
+            .unwrap()
+            .name,
+        "hysteria2 профиль"
+    );
+    let domain = format!("{}.{}.example", "a".repeat(50), "b".repeat(50));
+    assert_eq!(
+        parse_uri(&format!("hy2://pw@{domain}")).unwrap().name,
+        "hysteria2 профиль"
+    );
 }
 
 #[test]

@@ -33,6 +33,7 @@
 | [network.md](architecture/research/network.md), [protocols.md](architecture/research/protocols.md), [software.md](architecture/research/software.md), [security.md](architecture/research/security.md) | Четыре индивидуальных отчёта |
 | [codex-environment.md](architecture/research/codex-environment.md) | Проверка механизмов/моделей и ограничений конфигурации |
 | [ADR-001](architecture/decisions/ADR-001-process-and-privileges.md), [ADR-002](architecture/decisions/ADR-002-profile-and-backend.md), [ADR-003](architecture/decisions/ADR-003-language-and-storage.md), [ADR-004](architecture/decisions/ADR-004-ui.md) | A и TUI: ADR-001/004 Accepted в пределах ответов Q5/Q8; ADR-003 принят в части Rust и приватных файлов, модель профиля ADR-002 и формат каталога остаются предложениями |
+| [URI D01](architecture/research/import-iteration-02.md), [code review D01](architecture/reviews/iteration-02.md), [обработка](architecture/reviews/iteration-02-response.md) | Ограниченное исследование и независимое ревью первой реализации |
 | [iteration-01.md](architecture/reviews/iteration-01.md), [iteration-01-response.md](architecture/reviews/iteration-01-response.md) | Независимая оценка и обработка девяти замечаний |
 
 ## Право принятия решений

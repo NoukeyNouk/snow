@@ -153,3 +153,36 @@ fn concurrent_writers_do_not_lose_profiles() {
     let list = Store::open(temp.data()).unwrap().list().unwrap();
     assert_eq!(list.len(), 12);
 }
+
+#[test]
+fn public_view_and_debug_sanitize_old_secret_labels() {
+    use snow_client::model::Profile;
+    let imported = parse_uri(HY2).unwrap();
+    let profile = Profile {
+        id: uuid::Uuid::new_v4(),
+        revision: 1,
+        name: "SYNTHETIC_PASSWORD".into(),
+        connection: imported.connection,
+    };
+    assert!(!format!("{profile:?}").contains("SYNTHETIC_PASSWORD"));
+    assert!(
+        !serde_json::to_string(&profile.summary(None))
+            .unwrap()
+            .contains("SYNTHETIC_PASSWORD")
+    );
+    let temp = Temp::new();
+    let store = Store::open(temp.data()).unwrap();
+    assert!(matches!(
+        store.import(parse_uri(HY2).unwrap(), Some("SYNTHETIC_PASSWORD".into())),
+        Err(Error::InvalidName)
+    ));
+    let p = store.import(parse_uri(HY2).unwrap(), None).unwrap();
+    assert_eq!(
+        store.rename(p.id, 1, "name\u{202e}end".into()),
+        Err(Error::InvalidName)
+    );
+    assert_eq!(
+        store.rename(p.id, 1, "SYNTHETIC_PASSWORD".into()),
+        Err(Error::InvalidName)
+    );
+}

@@ -1,3 +1,4 @@
+mod terminal;
 use snow_client::{
     error::Error,
     import::{MAX_URI_BYTES, parse_uri},
@@ -62,6 +63,12 @@ fn run() -> Result<(), Error> {
         return Ok(());
     }
     let command: Vec<_> = args.iter().map(String::as_str).collect();
+    if matches!(
+        command.first(),
+        Some(&"connect" | &"disconnect" | &"launch")
+    ) {
+        return Err(Error::NetworkUnavailable);
+    }
     // Reject unknown commands/argv (including URI arguments) before opening storage.
     let valid = matches!(
         command.as_slice(),
@@ -76,14 +83,13 @@ fn run() -> Result<(), Error> {
     if !valid {
         return Err(Error::Unsupported);
     }
+    terminal::install_cleanup()?;
     let path = custom.map(Ok).unwrap_or_else(default_data_dir)?;
     let store = Store::open(path)?;
     match command.as_slice() {
         ["profiles", "list"] => print_json(&store.list()?),
-        ["profiles", "import"] => print_json(&store.import(parse_uri(&read_secret()?)?, None)?),
-        ["profiles", "import", "--name", name] => {
-            print_json(&store.import(parse_uri(&read_secret()?)?, Some((*name).to_owned()))?)
-        }
+        ["profiles", "import"] => import_profile(&store, None),
+        ["profiles", "import", "--name", name] => import_profile(&store, Some((*name).to_owned())),
         ["profiles", "rename", id, rev, name] => {
             store.rename(parse_id(id)?, revision(rev)?, (*name).to_owned())
         }
@@ -105,10 +111,8 @@ fn run() -> Result<(), Error> {
 
 fn default_data_dir() -> Result<PathBuf, Error> {
     let base = match env::var_os("XDG_DATA_HOME") {
-        Some(value) => PathBuf::from(value),
-        None => {
-            PathBuf::from(env::var_os("HOME").ok_or(Error::UnsafeStorage)?).join(".local/share")
-        }
+        Some(value) if !value.is_empty() => PathBuf::from(value),
+        _ => PathBuf::from(env::var_os("HOME").ok_or(Error::UnsafeStorage)?).join(".local/share"),
     };
     if !base.is_absolute() {
         return Err(Error::UnsafeStorage);
@@ -119,7 +123,14 @@ fn default_data_dir() -> Result<PathBuf, Error> {
 fn print_json(value: &impl serde::Serialize) -> Result<(), Error> {
     let out = serde_json::to_string_pretty(value).map_err(|_| Error::Storage)?;
     let mut stdout = io::stdout().lock();
-    writeln!(stdout, "{out}").map_err(|_| Error::Storage)
+    writeln!(stdout, "{out}")
+        .and_then(|_| stdout.flush())
+        .map_err(|_| Error::Storage)
+}
+
+fn import_profile(store: &Store, name: Option<String>) -> Result<(), Error> {
+    let summary = store.import(parse_uri(&read_secret()?)?, name)?;
+    print_json(&summary).map_err(|_| Error::OutputAfterCommit)
 }
 
 fn parse_id(value: &str) -> Result<Uuid, Error> {
@@ -135,12 +146,7 @@ fn revision(value: &str) -> Result<u64, Error> {
 
 fn read_secret() -> Result<String, Error> {
     if io::stdin().is_terminal() {
-        let secret = rpassword::prompt_password("VPN URI (ввод скрыт): ")
-            .map_err(|_| Error::InvalidInput)?;
-        if secret.len() > MAX_URI_BYTES {
-            return Err(Error::Limit);
-        }
-        return Ok(secret);
+        return terminal::read_secret();
     }
     let mut secret = String::new();
     io::stdin()

@@ -53,7 +53,7 @@ pub enum Transport {
     WebSocket { path: String, host: Option<String> },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "protocol", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Connection {
     Hysteria2 {
@@ -74,6 +74,31 @@ pub enum Connection {
 }
 
 impl Connection {
+    fn contains_secret(&self, value: &str) -> bool {
+        let has = |secret: &str| !secret.is_empty() && value.contains(secret);
+        match self {
+            Self::Hysteria2 {
+                password,
+                salamander,
+                ..
+            } => {
+                has(password.expose())
+                    || password
+                        .expose()
+                        .split_once(':')
+                        .is_some_and(|(_, password)| has(password))
+                    || salamander
+                        .as_ref()
+                        .is_some_and(|password| has(password.expose()))
+            }
+            Self::Vless { uuid, .. } => has(uuid.expose()),
+        }
+    }
+
+    pub fn safe_label(&self, value: &str) -> bool {
+        validate_name(value).is_ok() && !value.contains("://") && !self.contains_secret(value)
+    }
+
     pub fn protocol(&self) -> &'static str {
         match self {
             Self::Hysteria2 { .. } => "hysteria2",
@@ -99,7 +124,7 @@ impl Connection {
             return Err(Error::InvalidInput);
         }
         if server.parse::<std::net::IpAddr>().is_err()
-            && (server.chars().any(|c| "@:/?#[]\\".contains(c))
+            && (server.chars().any(|c| "@:/?#[]%\\".contains(c))
                 || url::Host::parse(server).is_err())
         {
             return Err(Error::InvalidInput);
@@ -176,6 +201,25 @@ impl Connection {
     }
 }
 
+impl fmt::Debug for Connection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (server, port) = self.endpoint();
+        f.debug_struct("Connection")
+            .field("protocol", &self.protocol())
+            .field(
+                "server",
+                &if self.contains_secret(server) {
+                    "[REDACTED]"
+                } else {
+                    server
+                },
+            )
+            .field("port", &port)
+            .field("credentials", &"[REDACTED]")
+            .finish()
+    }
+}
+
 fn validate_tls(tls: &Tls) -> Result<(), Error> {
     if let Some(name) = &tls.server_name {
         safe_text(name, 253)?;
@@ -207,7 +251,7 @@ fn validate_tls(tls: &Tls) -> Result<(), Error> {
 }
 
 pub fn safe_text(value: &str, max: usize) -> Result<(), Error> {
-    if value.is_empty() || value.len() > max || value.chars().any(char::is_control) {
+    if value.is_empty() || value.len() > max || value.chars().any(unsafe_display) {
         return Err(Error::InvalidInput);
     }
     Ok(())
@@ -218,20 +262,31 @@ pub fn validate_name(name: &str) -> Result<(), Error> {
         || name.is_empty()
         || name.chars().count() > 80
         || name.len() > 256
-        || name.chars().any(char::is_control)
+        || name.chars().any(unsafe_display)
     {
         return Err(Error::InvalidName);
     }
     Ok(())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub id: Uuid,
     pub revision: u64,
     pub name: String,
     pub connection: Connection,
+}
+
+fn unsafe_display(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
+impl fmt::Debug for Profile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.summary(None).fmt(f)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -251,9 +306,17 @@ impl Profile {
         ProfileSummary {
             id: self.id,
             revision: self.revision,
-            name: self.name.clone(),
+            name: if self.connection.safe_label(&self.name) {
+                self.name.clone()
+            } else {
+                format!("{} профиль", self.connection.protocol())
+            },
             protocol: self.connection.protocol().to_owned(),
-            server: server.to_owned(),
+            server: if self.connection.contains_secret(server) {
+                "[REDACTED]".into()
+            } else {
+                server.to_owned()
+            },
             port,
             selected: selected == Some(self.id),
         }

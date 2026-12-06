@@ -14,7 +14,7 @@ pub struct ImportedProfile {
 }
 
 /// Adding an importer changes registration, not catalog or UI operations.
-type Strategy = fn(&Url, &BTreeMap<String, String>) -> Result<Connection, Error>;
+type Strategy = fn(&Url, &BTreeMap<String, String>, &str) -> Result<Connection, Error>;
 const STRATEGIES: &[(&[&str], Strategy)] =
     &[(&["hysteria2", "hy2"], hysteria2), (&["vless"], vless)];
 
@@ -36,6 +36,7 @@ pub fn parse_uri(raw: &str) -> Result<ImportedProfile, Error> {
         }
     }
     let scheme = raw.split_once("://").ok_or(Error::InvalidInput)?.0;
+    let auth = raw_auth(raw)?;
     let strategy = STRATEGIES
         .iter()
         .find(|(names, _)| names.contains(&scheme))
@@ -62,14 +63,56 @@ pub fn parse_uri(raw: &str) -> Result<ImportedProfile, Error> {
     }
     // query_pairs replaces malformed UTF-8; validate the original escapes first.
     decode(url.query().unwrap_or(""))?;
-    let connection = strategy(&url, &params)?;
+    let connection = strategy(&url, &params, auth)?;
     connection.validate()?;
-    let name = match url.fragment() {
-        Some(fragment) => decode(fragment)?,
-        None => format!("{} {}", connection.protocol(), connection.endpoint().0),
-    };
-    validate_name(&name)?;
+    // Labels are optional hints, not prerequisites for a valid connection.
+    let candidate = url.fragment().map(decode).transpose()?;
+    let name = candidate
+        .filter(|name| validate_name(name).is_ok() && connection.safe_label(name))
+        .unwrap_or_else(|| format!("{} профиль", connection.protocol()));
     Ok(ImportedProfile { name, connection })
+}
+
+fn raw_auth(raw: &str) -> Result<&str, Error> {
+    let rest = raw.split_once("://").ok_or(Error::InvalidInput)?.1;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    if authority.matches('@').count() != 1 || authority.contains('\\') {
+        return Err(Error::InvalidInput);
+    }
+    let (auth, host) = authority.split_once('@').ok_or(Error::InvalidInput)?;
+    if auth.is_empty() || host.is_empty() || host.contains('%') {
+        return Err(Error::InvalidInput);
+    }
+    let port = if host.starts_with('[') {
+        let bracket = host.find(']').ok_or(Error::InvalidInput)?;
+        let tail = &host[bracket + 1..];
+        if tail.is_empty() {
+            None
+        } else {
+            Some(tail.strip_prefix(':').ok_or(Error::InvalidInput)?)
+        }
+    } else {
+        if host.matches(':').count() > 1 {
+            return Err(Error::InvalidInput);
+        }
+        host.split_once(':').map(|(_, port)| port)
+    };
+    if let Some(port) = port
+        && (port.is_empty()
+            || !port.bytes().all(|b| b.is_ascii_digit())
+            || port.parse::<u16>().ok().filter(|p| *p > 0).is_none())
+    {
+        return Err(Error::InvalidInput);
+    }
+    let suffix = &rest[end..];
+    if suffix.starts_with('/') {
+        let path_end = suffix.find(['?', '#']).unwrap_or(suffix.len());
+        if &suffix[..path_end] != "/" {
+            return Err(Error::Unsupported);
+        }
+    }
+    Ok(auth)
 }
 
 fn decode(value: &str) -> Result<String, Error> {
@@ -116,17 +159,17 @@ fn tls(params: &BTreeMap<String, String>) -> Tls {
     }
 }
 
-fn hysteria2(url: &Url, params: &BTreeMap<String, String>) -> Result<Connection, Error> {
+fn hysteria2(
+    url: &Url,
+    params: &BTreeMap<String, String>,
+    auth: &str,
+) -> Result<Connection, Error> {
     allow(
         params,
         &["sni", "alpn", "obfs", "obfs-password", "insecure"],
     )?;
     let (server, port) = endpoint(url, Some(443))?;
-    let mut password = decode(url.username())?;
-    if let Some(value) = url.password() {
-        password.push(':');
-        password.push_str(&decode(value)?);
-    }
+    let password = decode(auth)?;
     let salamander = match params.get("obfs").map(String::as_str) {
         Some("salamander") => Some(Secret::new(
             params
@@ -146,7 +189,7 @@ fn hysteria2(url: &Url, params: &BTreeMap<String, String>) -> Result<Connection,
     })
 }
 
-fn vless(url: &Url, params: &BTreeMap<String, String>) -> Result<Connection, Error> {
+fn vless(url: &Url, params: &BTreeMap<String, String>, auth: &str) -> Result<Connection, Error> {
     allow(
         params,
         &[
@@ -164,7 +207,7 @@ fn vless(url: &Url, params: &BTreeMap<String, String>) -> Result<Connection, Err
             "insecure",
         ],
     )?;
-    if url.password().is_some() {
+    if auth.contains(':') {
         return Err(Error::InvalidInput);
     }
     if params.get("encryption").is_some_and(|v| v != "none") {
@@ -198,7 +241,7 @@ fn vless(url: &Url, params: &BTreeMap<String, String>) -> Result<Connection, Err
     Ok(Connection::Vless {
         server,
         port,
-        uuid: Secret::new(decode(url.username())?)?,
+        uuid: Secret::new(decode(auth)?)?,
         security,
         transport,
         vision,
