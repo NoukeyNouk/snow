@@ -1,0 +1,30 @@
+[Unit]
+Description=Snow Client privileged network controller
+After=network-online.target systemd-logind.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/snow-client/owner.conf
+ExecStart=/usr/local/lib/snow-client/snow-client daemon --owner-uid ${SNOW_CLIENT_OWNER_UID}
+ExecStopPost=/usr/local/lib/snow-client/snow-client daemon-cleanup --owner-uid ${SNOW_CLIENT_OWNER_UID}
+Restart=on-failure
+RestartSec=3
+RuntimeDirectory=snow-client
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_SETUID CAP_SETGID CAP_CHOWN
+AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_SETUID CAP_SETGID CAP_CHOWN
+# Named netns handles must survive ExecStart and remain visible to ExecStopPost.
+# Do not add mount-namespace sandbox options to this controller.
+ProtectSystem=no
+ProtectHome=no
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+TimeoutStopSec=90
+# Applications intentionally survive controller shutdown, inside a closed netns.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

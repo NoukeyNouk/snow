@@ -1,0 +1,12 @@
+[Unit]
+Description=Snow Client owner login watcher
+ConditionUser=@OWNER_UID@
+
+[Service]
+ExecStart=/usr/local/lib/snow-client/snow-client watch-session
+Restart=on-failure
+RestartSec=3
+UMask=0077
+
+[Install]
+WantedBy=default.target

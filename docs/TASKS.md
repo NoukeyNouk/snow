@@ -1,6 +1,22 @@
 # Задачи и зависимости
 
-## Текущая итерация 1–4
+## D02: демон и подключение
+
+| ID | Результат | Состояние |
+|---|---|---|
+| D02.1 | Rust controller, UID-checked IPC, typed engine config, systemd install templates | Код готов, без установки на хост |
+| D02.2 | Connect/probe/grant, monitor/recovery, switch/rollback, pin/remove protection | Fake/unit проверки пройдены; kernel datapath не проверен |
+| D02.3 | Условный AutoConnect, logind eligibility/epoch, logout/manual stop | Регрессии пройдены, реальные logind timings требуют VM |
+| D02.4 | Detached launch, drop capabilities/UID/current groups, bounded worker | Код и delay тест пройдены; GUI/FD/caps требуют VM |
+| D02.5 | Ограниченное Luna/high исследование, один Sol/high независимый review | [Исследование](architecture/research/daemon-iteration-03.md), [ревью](architecture/reviews/iteration-03.md), [исправления](architecture/reviews/iteration-03-response.md) |
+| D02.6 | Fmt, Clippy, 46 Rust + 4 PTY, release build, synthetic sing-box check, unit syntax | Пройдены; синтаксис units проверен с временными install paths |
+| D02.7 | Gitflow feature → develop merge --no-ff | Интеграция после проверок, main без нового выпуска |
+| D02.8 | Реальные systemd/netns/TUN/nft/handshake/leak/crash эксперименты | Не выполнены, [план VM](architecture/testing/daemon-vm.md); нет QEMU/virt-install |
+| Следующая вертикаль | Split/direct/block/DNS, интерактивный launch, onboarding | Не выполнены, полный MVP не заявлен |
+
+Ниже сохранена история этапов. Прежние условия о запрете реализации заменены последующими прямыми разрешениями владельца; актуальные ограничения и следующий шаг — [PROGRESS](PROGRESS.md).
+
+## История первоначальной итерации 1–4
 
 | ID | Задача/исполнитель | Зависимости и область | Критерий готовности | Статус |
 |---|---|---|---|---|

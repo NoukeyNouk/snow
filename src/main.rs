@@ -1,5 +1,6 @@
 mod terminal;
 use snow_client::{
+    daemon::{Client, Phase, Request, Status},
     error::Error,
     import::{MAX_URI_BYTES, parse_uri},
     model::ProfileSummary,
@@ -13,7 +14,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const HELP: &str = "Snow Client — каталог профилей (сеть ещё не реализована)
+const HELP: &str = "Snow Client — профили и управление подключением
 
 snow-client [--data-dir PATH] tui
 snow-client [--data-dir PATH] profiles list
@@ -23,10 +24,17 @@ snow-client [--data-dir PATH] profiles replace ID REVISION
 snow-client [--data-dir PATH] profiles remove ID REVISION
 snow-client [--data-dir PATH] profiles select ID REVISION
 snow-client [--data-dir PATH] status
+snow-client [--data-dir PATH] connect [ID [REVISION]]
+snow-client disconnect
+snow-client launch -- PROGRAM [ARG...]
+snow-client install --owner-uid UID  (только администратор)
+snow-client daemon --owner-uid UID  (служба systemd)
+snow-client watch-session            (пользовательская служба)
 
 URI вводится скрыто в терминале либо читается из stdin. Не передавайте ключ в argv.
 REVISION берётся из списка профилей и защищает изменения от устаревшей команды.
-Выбор профиля сохраняет предпочтение, но не подключает VPN.
+Выбор сохраняет профиль для автоподключения; connect подключает сейчас.
+launch отсоединён: stdin/stdout/stderr приложения направлены в /dev/null.
 ";
 
 fn main() -> ExitCode {
@@ -63,17 +71,31 @@ fn run() -> Result<(), Error> {
         return Ok(());
     }
     let command: Vec<_> = args.iter().map(String::as_str).collect();
-    if matches!(
-        command.first(),
-        Some(&"connect" | &"disconnect" | &"launch")
-    ) {
-        return Err(Error::NetworkUnavailable);
+    match command.as_slice() {
+        ["daemon", "--owner-uid", uid] => {
+            return snow_client::daemon::linux::run_daemon(parse_uid(uid)?);
+        }
+        ["daemon-cleanup", "--owner-uid", uid] => {
+            return snow_client::daemon::linux::cleanup(parse_uid(uid)?);
+        }
+        ["install", "--owner-uid", uid] => return snow_client::install::install(parse_uid(uid)?),
+        ["watch-session"] => return watch_session(custom),
+        ["disconnect"] => return show_reply(Client::default().request(Request::Disconnect)?),
+        ["launch", "--", argv @ ..] if !argv.is_empty() => {
+            let request = launch_request(argv)?;
+            return show_reply(Client::default().request(request)?);
+        }
+        ["launch"] => return Err(Error::InvalidInput),
+        _ => (),
     }
     // Reject unknown commands/argv (including URI arguments) before opening storage.
     let valid = matches!(
         command.as_slice(),
         ["tui"]
             | ["status"]
+            | ["connect"]
+            | ["connect", _]
+            | ["connect", _, _]
             | ["profiles", "list"]
             | ["profiles", "import"]
             | ["profiles", "import", "--name", _]
@@ -98,12 +120,10 @@ fn run() -> Result<(), Error> {
         }
         ["profiles", "remove", id, rev] => store.remove(parse_id(id)?, revision(rev)?),
         ["profiles", "select", id, rev] => store.select(parse_id(id)?, revision(rev)?),
-        ["status"] => {
-            let selected = store.list()?.into_iter().find(|p| p.selected).map(|p| p.id);
-            print_json(
-                &serde_json::json!({"network": "not_implemented", "selected_profile": selected, "message": "Доступен каталог профилей. Подключение и запуск через VPN ещё не реализованы."}),
-            )
-        }
+        ["connect"] => connect(&store, None, None),
+        ["connect", id] => connect(&store, Some(parse_id(id)?), None),
+        ["connect", id, rev] => connect(&store, Some(parse_id(id)?), Some(revision(rev)?)),
+        ["status"] => show_status(&store),
         ["tui"] => tui(&store),
         _ => Err(Error::Unsupported),
     }
@@ -220,17 +240,20 @@ fn tui(store: &Store) -> Result<(), Error> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(Error::Unsupported);
     }
-    println!(
-        "Snow Client — профили\nСетевой backend ещё не реализован: VPN не подключается, приложения не запускаются."
-    );
+    println!("Snow Client — профили и подключение. Служба продолжает работать после закрытия TUI.");
     rows(store)?;
     loop {
         println!(
-            "\n1 Список   2 Импорт   3 Выбрать профиль   4 Переименовать\n5 Заменить ключ   6 Удалить   0 Выход"
+            "\n1 Список   2 Импорт   3 Выбрать профиль   4 Переименовать\n5 Заменить ключ   6 Удалить   7 Подключить выбранный\n8 Отключить   9 Состояние   0 Выход"
         );
         let action = prompt("> ")?;
         let result = match action.as_str() {
             "0" => return Ok(()),
+            "7" => connect_reply(store, None, None).and_then(show_reply_tui),
+            "8" => Client::default()
+                .request(Request::Disconnect)
+                .and_then(show_reply_tui),
+            "9" => show_status_tui(),
             "1" => rows(store).map(|_| ()),
             "2" => (|| {
                 let parsed = parse_uri(&read_secret()?)?;
@@ -264,5 +287,149 @@ fn tui(store: &Store) -> Result<(), Error> {
         if let Err(error) = result {
             eprintln!("{}: {}", error.code(), error);
         }
+    }
+}
+
+fn parse_uid(value: &str) -> Result<u32, Error> {
+    value
+        .parse()
+        .ok()
+        .filter(|uid| *uid > 0)
+        .ok_or(Error::PermissionDenied)
+}
+
+fn connect(store: &Store, id: Option<Uuid>, rev: Option<u64>) -> Result<(), Error> {
+    show_reply(connect_reply(store, id, rev)?)
+}
+fn show_reply(reply: snow_client::daemon::Reply) -> Result<(), Error> {
+    print_json(&reply).map_err(|_| Error::ResultNotDisplayed)?;
+    if let Some(error) = reply.error {
+        Err(error)
+    } else {
+        Ok(())
+    }
+}
+fn show_status(store: &Store) -> Result<(), Error> {
+    let selected = store.list()?.into_iter().find(|p| p.selected).map(|p| p.id);
+    let status = match Client::default().status() {
+        Ok(s) => s,
+        Err(Error::DaemonUnavailable) => Status::unavailable(),
+        Err(e) => return Err(e),
+    };
+    print_json(
+        &serde_json::json!({"network":status.phase,"selected_profile":selected,"daemon":status}),
+    )
+}
+fn launch_request(argv: &[&str]) -> Result<Request, Error> {
+    // The peer is the unprivileged owner; root invocations are explicitly refused.
+    if unsafe { libc::geteuid() } == 0 {
+        return Err(Error::PermissionDenied);
+    }
+    let environment: Vec<(String, String)> = [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "PULSE_SERVER",
+        "LANG",
+        "LC_ALL",
+        "PATH",
+    ]
+    .iter()
+    .filter_map(|key| env::var(key).ok().map(|value| ((*key).to_owned(), value)))
+    .collect();
+    let cwd = env::current_dir()
+        .map_err(|_| Error::InvalidInput)?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| Error::InvalidInput)?;
+    let argv = argv.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    snow_client::daemon::linux::validate_launch(&argv, &cwd, &environment)?;
+    Ok(Request::Launch {
+        argv,
+        cwd,
+        environment,
+    })
+}
+fn watch_session(custom: Option<PathBuf>) -> Result<(), Error> {
+    let uid = unsafe { libc::geteuid() };
+    if uid == 0 {
+        return Err(Error::PermissionDenied);
+    }
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone())
+        .map_err(|_| Error::Backend)?;
+    let store = Store::open(custom.map(Ok).unwrap_or_else(default_data_dir)?)?;
+    let client = Client::default();
+    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        let logged_in = snow_client::daemon::linux::logged_in(uid);
+        if logged_in
+            && let Ok(status) = client.status()
+            && !status.manual_stop
+            && status.phase == Phase::Idle
+            && !status.wanted
+        {
+            let _ = store.with_profile(None, None, |profile| {
+                let reply = client.request(Request::AutoConnect {
+                    expected_generation: status.generation,
+                    profile: Box::new(profile.clone()),
+                })?;
+                reply.error.map_or(Ok(()), Err)
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    Ok(())
+}
+
+fn connect_reply(
+    store: &Store,
+    id: Option<Uuid>,
+    rev: Option<u64>,
+) -> Result<snow_client::daemon::Reply, Error> {
+    store.with_profile(id, rev, |profile| {
+        Client::default().request(Request::Connect {
+            profile: Box::new(profile.clone()),
+        })
+    })
+}
+fn show_reply_tui(reply: snow_client::daemon::Reply) -> Result<(), Error> {
+    display_status(&reply.status);
+    if reply.status.rolled_back == Some(true) {
+        println!("Новый сервер недоступен; прежнее соединение восстановлено.");
+    }
+    reply.error.map_or(Ok(()), Err)
+}
+fn show_status_tui() -> Result<(), Error> {
+    match Client::default().status() {
+        Ok(status) => {
+            display_status(&status);
+            Ok(())
+        }
+        Err(Error::DaemonUnavailable) => {
+            display_status(&Status::unavailable());
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+fn display_status(status: &Status) {
+    println!(
+        "{}",
+        match status.phase {
+            Phase::DaemonUnavailable => "Демон не запущен. Установка и запуск описаны в README.",
+            Phase::Idle => "Отключено. Сеть запущенных через VPN приложений закрыта.",
+            Phase::Preparing => "Подготавливается подключение; трафик приложений закрыт.",
+            Phase::Checking => "Проверяется туннель; трафик приложений закрыт.",
+            Phase::Ready => "Подключено. Полный туннель, IPv6 заблокирован.",
+            Phase::Isolated =>
+                "Туннель недоступен. Трафик приложений закрыт; демон восстанавливает связь.",
+            Phase::IsolationUnknown =>
+                "Закрытие сети не подтверждено. Новые запуски запрещены; проверьте службу.",
+        }
+    );
+    if let Some(stage) = status.last_error {
+        println!("Этап сбоя: {stage:?}");
     }
 }

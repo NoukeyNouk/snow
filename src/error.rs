@@ -1,7 +1,9 @@
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Errors never carry input URI, credential values or untrusted parser messages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Error {
     InvalidInput,
     Unsupported,
@@ -15,6 +17,14 @@ pub enum Error {
     NotFound,
     Conflict,
     Limit,
+    DaemonUnavailable,
+    PermissionDenied,
+    Protocol,
+    Backend,
+    Busy,
+    NoSession,
+    OperationUnconfirmed,
+    ResultNotDisplayed,
 }
 
 impl Error {
@@ -32,6 +42,14 @@ impl Error {
             Self::NotFound => "not_found",
             Self::Conflict => "revision_conflict",
             Self::Limit => "limit_exceeded",
+            Self::DaemonUnavailable => "daemon_unavailable",
+            Self::PermissionDenied => "permission_denied",
+            Self::Protocol => "protocol_error",
+            Self::Backend => "backend_error",
+            Self::Busy => "profile_in_use",
+            Self::NoSession => "owner_not_logged_in",
+            Self::OperationUnconfirmed => "operation_unconfirmed",
+            Self::ResultNotDisplayed => "result_not_displayed",
         }
     }
 }
@@ -51,6 +69,14 @@ impl fmt::Display for Error {
             Self::NotFound => "Профиль не найден.",
             Self::Conflict => "Ревизия изменилась; перечитайте каталог перед повтором.",
             Self::Limit => "Превышен допустимый размер ввода или каталога.",
+            Self::DaemonUnavailable => "Сетевой демон недоступен. Установите и запустите службу Snow Client.",
+            Self::PermissionDenied => "Нет полномочий: операция разрешена только назначенному владельцу.",
+            Self::Protocol => "Несовместимый или некорректный ответ локального демона.",
+            Self::Backend => "Сетевая операция завершилась ошибкой; проверьте этап и состояние через status.",
+            Self::Busy => "Профиль используется демоном; сначала выполните disconnect.",
+            Self::NoSession => "У владельца нет активной login-сессии; подключение не разрешено.",
+            Self::OperationUnconfirmed => "Ответ демона не получен; результат операции неизвестен. Проверьте status и процессы перед повтором.",
+            Self::ResultNotDisplayed => "Ответ демона получен, но не выведен. Проверьте status и процессы перед повтором.",
         })
     }
 }
