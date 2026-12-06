@@ -1,16 +1,20 @@
 # Текущее состояние
 
+## Приостановлено владельцем после завершения ближайшей задачи
+
+2026-12-07: по указанию «доделай ближайшую задачу и приостановись» завершены исправления ревью D02, проверки, документация и локальная Gitflow-интеграция. Работа приостановлена; VM, установка и следующая функциональность не начинаются до возобновления владельцем.
+
 ## D02: код завершён, сетевое подтверждение ожидается
 
 Дата: 2026-12-07. По прямому запросу «добавь теперь демона и возможность подключаться» реализован Rust system daemon, приватный versioned Unix IPC с SO_PEERCRED, отдельный sing-box engine UID/LoadCredential, полный IPv4-туннель для launch, connect/disconnect/status в CLI/TUI, pins snapshot, recovery и rollback. User watcher отправляет условный AutoConnect; root controller проверяет eligible logind sessions и login epochs. TUI не управляет временем жизни VPN.
 
 Один независимый Sol/high review выявил P0/P1 и дополнительные P2. Координатор исправил замечания и добавил регрессии; повторного независимого прохода не было. [Исходное ревью](architecture/reviews/iteration-03.md), [ответ и проверки](architecture/reviews/iteration-03-response.md), [исследование Luna/high](architecture/research/daemon-iteration-03.md), [план VM от отдельного Luna/high](architecture/testing/daemon-vm.md). Контекст агентов ограничен задачей, рекурсия запрещена; модели доступны с явными overrides, Astra не использовалась. Настройки Codex не менялись.
 
-Проверено: 46 Rust-тестов, 4 PTY-теста, cargo fmt, Clippy -D warnings, release build, sing-box 1.14.8 check четырёх синтетических полных конфигов. systemd-analyze verify прошёл для временных копий units с путём к собранному binary и пустым EnvironmentFile; установленные units не запускались. Это доказательства кода/config parsing, а не фактического TUN/маршрута/VPN. Детали установки/команд — [README](../README.md).
+Проверено: 46 Rust-тестов, 4 PTY-теста, cargo fmt, Clippy -D warnings, release build, sing-box 1.14.8 check четырёх синтетических полных конфигов. systemd-analyze verify прошёл для временных копий units с путём к собранному binary и пустым EnvironmentFile; установленные units не запускались. Это доказательства кода/config parsing, а не фактического TUN/маршрута/VPN. 526 локальных ссылок/line bounds и Markdown fences проверены, git diff --check чист. Детали установки/команд — [README](../README.md).
 
 На хосте не выполнялись install, start служб, root/netns/nft операции и подключение VPN. Прежний клиент, рабочие процессы, реальные ключи и конфигурации не менялись/не читались. QEMU/virt-install здесь не обнаружены; VM не создавалась. Живой handshake, TCP/UDP/DNS egress, lease, logout, аварийное восстановление, caps и NSS `resolve` остаются **не проверены**. D02 не принимается как сетевой выпуск и не закрывает весь MVP/F04.
 
-Gitflow: D02 разработан в feature/daemon-connect от develop; после проверок интегрируется merge --no-ff в develop. Main сохраняет исходную базу; remote не настроен, публикации нет. ADR-005 остаётся Proposed: разрешение добавить демона не утверждает техническую топологию/capabilities автоматически.
+Gitflow: D02 разработан в feature/daemon-connect от develop; после проверок слит merge --no-ff `fd212de` в develop (реализация `cf4592c`), feature-ветка закрыта, рабочая ветка develop. Main сохраняет исходную базу; remote не настроен, публикации нет. ADR-005 остаётся Proposed: разрешение добавить демона не утверждает техническую топологию/capabilities автоматически.
 
 ## Следующий шаг и открытые ограничения
 

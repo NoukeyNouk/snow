@@ -10,9 +10,11 @@
 | D02.4 | Detached launch, drop capabilities/UID/current groups, bounded worker | Код и delay тест пройдены; GUI/FD/caps требуют VM |
 | D02.5 | Ограниченное Luna/high исследование, один Sol/high независимый review | [Исследование](architecture/research/daemon-iteration-03.md), [ревью](architecture/reviews/iteration-03.md), [исправления](architecture/reviews/iteration-03-response.md) |
 | D02.6 | Fmt, Clippy, 46 Rust + 4 PTY, release build, synthetic sing-box check, unit syntax | Пройдены; синтаксис units проверен с временными install paths |
-| D02.7 | Gitflow feature → develop merge --no-ff | Интеграция после проверок, main без нового выпуска |
+| D02.7 | Gitflow feature → develop merge --no-ff | Выполнено: cf4592c → merge fd212de в develop; feature закрыта, main без нового выпуска |
 | D02.8 | Реальные systemd/netns/TUN/nft/handshake/leak/crash эксперименты | Не выполнены, [план VM](architecture/testing/daemon-vm.md); нет QEMU/virt-install |
 | Следующая вертикаль | Split/direct/block/DNS, интерактивный launch, onboarding | Не выполнены, полный MVP не заявлен |
+
+По указанию владельца после D02.7 работа приостановлена. D02.8 и новая функциональность не начинаются до возобновления.
 
 Ниже сохранена история этапов. Прежние условия о запрете реализации заменены последующими прямыми разрешениями владельца; актуальные ограничения и следующий шаг — [PROGRESS](PROGRESS.md).
 
