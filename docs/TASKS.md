@@ -92,3 +92,5 @@ I11 выполнено координатором: проверены после
 | D01.4 Проверка импорта | Ограниченный исследователь Luna/high | Публичные URI-правила и границы матрицы | Готово: research/import-iteration-02.md |
 | D01.5 Независимое ревью | Sol/high; src/tests и D01-контракт | Один отчёт, существенные замечания устранены либо явно оставлены ограничениями | Выполнено; iteration-02.md и iteration-02-response.md, регрессии пройдены |
 | D01.6 Gitflow-интеграция | D01.5, checks | Feature commits и merge --no-ff в develop; main без незавершённого MVP | Выполнено: feature/offline-profiles слита в develop через merge --no-ff, проверки пройдены |
+
+Исправлен installer profile input: чистый JSON при stdout PIPE, prompt на TTY, echo off до ввода;5 PTY и19 migration tests пройдены.

@@ -555,12 +555,13 @@ def build_and_delegate(args):
     prefix = [str(binary), '--data-dir', str(data_dir)]
     profiles = json.loads(subprocess.check_output(prefix+['profiles', 'list']))
     if not any(p['selected'] for p in profiles):
-        print('Перед заменой выберите/добавьте профиль нового клиента. Ключ вводится скрыто.', flush=True)
         if len(profiles) == 1:
+            print('Использую единственный сохранённый профиль.', flush=True)
             selected = profiles[0]
         elif profiles:
             raise Failure('Несколько профилей: выберите нужный через profiles select или TUI и повторите.')
         else:
+            print('Добавьте профиль нового клиента. Ключ вводится скрыто.', flush=True)
             imported = subprocess.run(prefix+['profiles', 'import'], stdout=subprocess.PIPE, check=True)
             selected = json.loads(imported.stdout)
         subprocess.run(prefix+['profiles', 'select', selected['id'], str(selected['revision'])], check=True)
@@ -607,9 +608,29 @@ def main():
             migration.rollback()
 
 
+def report_error(error, action):
+    # Never echo subprocess stdout/argv, parser documents, OS filenames or URI.
+    if isinstance(error, Failure):
+        detail = str(error)
+    elif isinstance(error, KeyboardInterrupt):
+        detail = 'Ввод или установка прерваны.'
+    elif isinstance(error, json.JSONDecodeError):
+        detail = 'Не удалось разобрать JSON-ответ клиента.' if action == 'install' else 'Не удалось разобрать JSON на текущем этапе.'
+    elif isinstance(error, subprocess.CalledProcessError):
+        detail = 'Команда подготовки завершилась с ошибкой.'
+    elif isinstance(error, FileNotFoundError):
+        detail = 'Не найден необходимый файл или программа.'
+    else:
+        detail = 'Не удалось завершить текущий этап.'
+    if action == 'install':
+        print('Установка не начата: ' + detail + ' Старые службы этим запуском не изменялись; backup не создавался.', file=sys.stderr)
+    else:
+        print('Операция не завершена: ' + detail + ' Если резервная точка создана, она находится в /var/lib/snow-client-migration/backups; подробности в закрытом operations.log. Откат: sudo /usr/local/sbin/snow-client-restore-old', file=sys.stderr)
+
+
 if __name__ == '__main__':
     try:
         main()
-    except (Failure, OSError, ValueError, KeyError, subprocess.SubprocessError, KeyboardInterrupt):
-        print('Операция не завершена. Backup: /var/lib/snow-client-migration/backups; подробности в закрытом operations.log. Для отката: sudo /usr/local/sbin/snow-client-restore-old', file=sys.stderr)
+    except (Failure, OSError, ValueError, KeyError, subprocess.SubprocessError, KeyboardInterrupt) as error:
+        report_error(error, sys.argv[1] if len(sys.argv)>1 else '')
         sys.exit(1)

@@ -16,17 +16,23 @@ URI = "hysteria2://SYNTHETIC_TTY_PASSWORD@example.invalid:443#PTY"
 
 
 class Terminal:
-    def __init__(self, data):
+    def __init__(self, data, command=None, capture_stdout=False):
+        capture = os.pipe() if capture_stdout else None
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            os.execv(str(BIN), [str(BIN), "--data-dir", str(data), "tui"])
+            if capture:
+                os.close(capture[0]); os.dup2(capture[1], 1); os.close(capture[1])
+            os.execv(str(BIN), [str(BIN), "--data-dir", str(data), *(command or ["tui"])])
+        self.capture_fd = capture[0] if capture else None
+        if capture:
+            os.close(capture[1])
         self.output = b""
         self.pending = b""
         self.finished = False
 
-    def until(self, token):
+    def until(self, token, timeout=8):
         expected = token.encode()
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + timeout
         while expected not in self.pending:
             if time.monotonic() > deadline:
                 raise AssertionError("terminal prompt timeout")
@@ -61,6 +67,8 @@ class Terminal:
             os.kill(self.pid, signal.SIGKILL)
             os.waitpid(self.pid, 0)
         os.close(self.fd)
+        if self.capture_fd is not None:
+            os.close(self.capture_fd)
 
 
 class TuiTests(unittest.TestCase):
@@ -89,6 +97,31 @@ class TuiTests(unittest.TestCase):
                 self.assertEqual(catalog["selected"], catalog["profiles"][0]["id"])
                 self.assertEqual(catalog["profiles"][0]["name"], "TTY profile")
                 self.assertNotIn(b"SYNTHETIC_TTY_PASSWORD", terminal.output)
+            finally:
+                terminal.close()
+
+    def test_import_with_captured_stdout_keeps_prompt_visible_and_json_clean(self):
+        with tempfile.TemporaryDirectory(prefix="snow-client-import-pty-") as tmp:
+            terminal = Terminal(Path(tmp)/"data", ["profiles", "import"], capture_stdout=True)
+            try:
+                terminal.until("VPN URI (ввод скрыт): ", timeout=2)
+                self.assertFalse(termios.tcgetattr(terminal.fd)[3] & (termios.ECHO | termios.ECHONL))
+                terminal.send(URI+"\n")
+                self.assertEqual(os.waitstatus_to_exitcode(terminal.wait()), 0)
+                while True:
+                    try:
+                        chunk = os.read(terminal.fd, 65536)
+                    except OSError as error:
+                        if error.errno == errno.EIO: break
+                        raise
+                    if not chunk: break
+                    terminal.output += chunk
+                captured = os.read(terminal.capture_fd, 65536)
+                summary = json.loads(captured)
+                self.assertEqual(summary["protocol"], "hysteria2")
+                self.assertNotIn(b"SYNTHETIC_TTY_PASSWORD", captured)
+                self.assertNotIn(b"SYNTHETIC_TTY_PASSWORD", terminal.output)
+                self.assertTrue(termios.tcgetattr(terminal.fd)[3] & termios.ECHO)
             finally:
                 terminal.close()
 
