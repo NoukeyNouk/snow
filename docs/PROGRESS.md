@@ -1,8 +1,22 @@
 # Текущее состояние
 
-## Приостановлено владельцем после завершения ближайшей задачи
+## D03: сервис проверен в VM
 
-2026-12-07: по указанию «доделай ближайшую задачу и приостановись» завершены исправления ревью D02, проверки, документация и локальная Gitflow-интеграция. Работа приостановлена; VM, установка и следующая функциональность не начинаются до возобновления владельцем.
+2026-12-07. По возобновлению владельцем выполнена изолированная проверка D02. Найдены и исправлены два runtime дефекта: DNS procfd bind после unshare давал EINVAL; ip -n автоматически монтировал посторонние файлы /etc/netns. Исправление клиента **01d4524**: detached DNS mount через open_tree/move_mount и setns-only для внутренних IP-команд. Минимум Linux5.2, capabilities не расширены.
+
+[Фактический отчёт](architecture/testing/daemon-vm-results.md): штатный сервис установлен и запущен **в Arch KVM VM**, реальные VLESS/TLS и Hysteria2 получили Ready; прошли TCP/UDP/DNS, app UID/NNP/caps/FD/DNS inode, stop, kernel lease, rollback, restart, login/watcher/два login/last logout с linger, crash daemon/engine, slow IPC, groups/TUN collision/unsafe DNS/owner migration. Оба последних полных протокольных прогона и lifecycle/security/failure suites — exit0 на финальном binary. Stop278/282ms, crash daemon7.472s, engine10.747s — единичные измерения, не SLA. NSS resolve через Unix IPC остаётся подтверждённой границей Q7.
+
+Ограниченное исследование Luna/high и независимый Sol/high review выполнены с минимальным контекстом, без рекурсии; новый ip -n пробел добавлен в review по конкретному runtime evidence. [Отчёт](architecture/reviews/iteration-04.md), [ответ](architecture/reviews/iteration-04-response.md). Проверки кода: 46 Rust +4 PTY, fmt, Clippy, release build, Python fixtures; [воспроизведение](../scripts/vm/README.md). Инструменты/образы/ключи/сырые логи только в игнорируемом target/vm.
+
+На основном хосте root/systemd/netns/nft, прежний VPN и рабочие конфигурации не менялись; Codex global config не менялся. QEMU/зависимости распакованы локально, VM штатно выключена, собственный QEMU завершился. На основном хосте Snow Client **не установлен/не запущен**. Изменения идут в feature/daemon-vm-validation с последующей merge --no-ff в develop; main не обозначает новый выпуск, remote не создан.
+
+## Следующий шаг
+
+Согласовать отдельную административную установку на основном хосте, если она нужна: проверить reviewable README/отчёт и явное разрешение владельца. До него host start/connect не выполнять. Незавершённые части VM-матрицы перечислены в отчёте; split/direct/block/DNS, интерактивный launch и onboarding остаются следующими вертикалями. [Вопросы для обсуждения](OPEN_QUESTIONS.md), ADR-005 Proposed.
+
+## Исторический итог D02 до VM
+
+Следующие разделы сохраняют состояние D02 на момент первоначальной интеграции. Их сведения «VM не запускалась/not run/нет QEMU» заменены результатами D03 выше.
 
 ## D02: код завершён, сетевое подтверждение ожидается
 

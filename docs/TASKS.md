@@ -1,5 +1,17 @@
 # Задачи и зависимости
 
+## D03: VM-проверка сервиса
+
+| Задача | Результат |
+|---|---|
+| Изолированный стенд | Arch/KVM, локальный QEMU, отдельный overlay/NAT/SSH key, без host root/network changes |
+| Реальный connect/launch | VLESS/TLS и Hysteria2: full базовые VM suites exit0 |
+| Исправление runtime defects | 01d4524, open_tree/move_mount и отказ от ip -n auto binds |
+| Lifecycle/security/failures | Последние suites exit0, [результаты и непокрытые варианты](architecture/testing/daemon-vm-results.md) |
+| Независимое ревью | [Sol/high](architecture/reviews/iteration-04.md), [обработка](architecture/reviews/iteration-04-response.md), Python harness усилен |
+| Gitflow | Feature → develop merge --no-ff после проверок; main/remote не изменяются |
+| Host install/start | Не выполнены, требуют отдельного явного задания |
+
 ## D02: демон и подключение
 
 | ID | Результат | Состояние |
@@ -11,10 +23,10 @@
 | D02.5 | Ограниченное Luna/high исследование, один Sol/high независимый review | [Исследование](architecture/research/daemon-iteration-03.md), [ревью](architecture/reviews/iteration-03.md), [исправления](architecture/reviews/iteration-03-response.md) |
 | D02.6 | Fmt, Clippy, 46 Rust + 4 PTY, release build, synthetic sing-box check, unit syntax | Пройдены; синтаксис units проверен с временными install paths |
 | D02.7 | Gitflow feature → develop merge --no-ff | Выполнено: cf4592c → merge fd212de в develop; feature закрыта, main без нового выпуска |
-| D02.8 | Реальные systemd/netns/TUN/nft/handshake/leak/crash эксперименты | Не выполнены, [план VM](architecture/testing/daemon-vm.md); нет QEMU/virt-install |
+| D02.8 | Реальные systemd/netns/TUN/nft/handshake/leak/crash эксперименты | Частично выполнены D03: [результаты](architecture/testing/daemon-vm-results.md); полная [матрица](architecture/testing/daemon-vm.md) ещё не закрыта |
 | Следующая вертикаль | Split/direct/block/DNS, интерактивный launch, onboarding | Не выполнены, полный MVP не заявлен |
 
-По указанию владельца после D02.7 работа приостановлена. D02.8 и новая функциональность не начинаются до возобновления.
+Историческая пауза после D02.7 отменена последующим «продолжай работу»; текущий результат — D03 выше.
 
 Ниже сохранена история этапов. Прежние условия о запрете реализации заменены последующими прямыми разрешениями владельца; актуальные ограничения и следующий шаг — [PROGRESS](PROGRESS.md).
 

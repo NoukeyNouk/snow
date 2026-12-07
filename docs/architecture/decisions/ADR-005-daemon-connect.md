@@ -29,3 +29,7 @@ Root controller работает в host mount namespace, чтобы имено�
 AutoConnect условен по generation/manual_stop; login epoch включает boot/session/timestamp и исключает closing/служебные сессии. IPC path фиксирован, абсолютный frame deadline2s и отдельный send deadline2s. Detached launch использует один bounded worker и текущие локальные группы; probe/launch монтируют только проверенный DNS FD, nft/sysctl не используют ip netns exec. Engine check выполняется в ExecStartPre под engine UID.
 
 [Ревью и обработка](../reviews/iteration-03-response.md), [план VM](../testing/daemon-vm.md). Исправления не переводят ADR в Accepted и не доказывают работоспособность Linux datapath.
+
+## D03: результат VM без смены статуса
+
+[Реальная VM-проверка](../testing/daemon-vm-results.md) подтвердила базовый VLESS/Hy2 datapath и выявила необходимость исправления DNS bind: open_tree по source FD до unshare, move_mount в private child, Linux≥5.2. Все внутренние ip -n заменены setns-only перед обычным ip, чтобы не выполнять bind_etc. Полномочия не расширены. Engine NET_ADMIN и app UID/NNP/действующие caps/FD проверены; bounding mask app сохраняется. Частичные VM-результаты не равны согласию владельца или полной матрице leak/crash/GUI испытаний; статус остаётся Proposed.

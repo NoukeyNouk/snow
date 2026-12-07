@@ -8,7 +8,7 @@
 
 По новому прямому запросу добавлен системный Rust controller; пользовательская часть остаётся CLI/TUI и watcher, engine управляется systemd. [ADR-005](architecture/decisions/ADR-005-daemon-connect.md) Proposed фиксирует Unix peer UID, отдельный engine account/LoadCredential, gVisor address=[] + перенос TUN, nft lease12s и случайный app namespace с durable creation intent. Root daemon работает в host mount namespace для сохранности handles; engine имеет filesystem sandbox и только CAP_NET_ADMIN. Launch ограничен одним worker, сбрасывает identity/caps и монтирует только проверенный DNS FD.
 
-Код/fake тесты/config check и обработка [ревью D02](architecture/reviews/iteration-03-response.md) готовы. Сетевое поведение, caps и lifecycle проверяются по [отдельному VM-плану](architecture/testing/daemon-vm.md); не объявлены доказанными. Текущие интерфейсы и ограничения — [CONTRACTS D02](CONTRACTS.md). Split/direct/block ещё не реализованы.
+Код/fake/config check дополнены [реальными D03 VM-проверками](architecture/testing/daemon-vm-results.md) VLESS/Hy2, caps и lifecycle. DNS монтируется detached open_tree/move_mount (Linux≥5.2), внутренние IP-команды входят через verified FD без ip -n. Остальные fault-сценарии остаются в [VM-плане](architecture/testing/daemon-vm.md); широкая гарантия отсутствия утечек не заявляется. Текущие интерфейсы и ограничения — [CONTRACTS D02](CONTRACTS.md). Split/direct/block ещё не реализованы.
 
 ## Направления зависимостей
 
@@ -42,10 +42,10 @@ UI/CLI → прикладные сценарии → операции профи
 
 По Q8 выбраны TUI и отдельная команда запуска с argv. Закрытие TUI сохраняет VPN и защиту. Полный CLI-фасад для проверки ядра остаётся предложением, а не заменой TUI. [Сравнение всех четырёх UI](architecture/UI_OPTIONS.md), [ADR-004](architecture/decisions/ADR-004-ui.md).
 
-Разработка разрешена владельцем; D01 реализует offline импорт/каталог/TUI. D02 добавляет системного владельца ресурсов и Unix peer-UID авторизацию; измеримые бюджеты защиты ещё требуют VM. Q2/Q6/Q7 больше не требуют выбора block/LAN, полного списка режимов или расширенной desktop-изоляции. Уже подтверждённые A/TUI/stop/switch повторно не согласовываются. [Рабочие контракты D01](CONTRACTS.md) зафиксированы, рабочие сетевые контракты D02 реализованы в коде, но не подтверждены live испытаниями.
+Разработка разрешена владельцем; D01 реализует offline импорт/каталог/TUI. D02 добавляет системного владельца ресурсов и Unix peer-UID авторизацию; измеримые бюджеты защиты ещё требуют VM. Q2/Q6/Q7 больше не требуют выбора block/LAN, полного списка режимов или расширенной desktop-изоляции. Уже подтверждённые A/TUI/stop/switch повторно не согласовываются. [Рабочие контракты D01](CONTRACTS.md) зафиксированы, рабочие сетевые контракты D02 реализованы и проверены в базовых live VM-сценариях; полная матрица не закрыта.
 
 ## Реализованный срез D01
 
 Rust modules: `model` (типизированные профили и summary), `import` (регистрация URI strategies), `store` (private catalog, ревизии и atomic write), `error` (безопасные коды), binary (CLI и терминальное меню). Выбор профиля сохраняет предпочтение. В D02 добавлены engine/backend, login-autoconnect/recovery, systemd, detached launcher и nft lease; миграция split-правил пока не реализована.
 
-Последний lifecycle Q4: автоподключение выбранного профиля при входе, восстановление до выхода из последней сессии, независимо от TUI; linger сам по себе VPN не продлевает. Явный stop отменяет авто-попытки до connect или следующего входа (рабочая трактовка). Этот lifecycle реализован кодом D02; реальные logout/restart timings не проверены.
+Последний lifecycle Q4: автоподключение выбранного профиля при входе, восстановление до выхода из последней сессии, независимо от TUI; linger сам по себе VPN не продлевает. Явный stop отменяет авто-попытки до connect или следующего входа (рабочая трактовка). Этот lifecycle реализован кодом D02; реальные logout/restart timings получены для D03 VM, не приняты как SLA.
