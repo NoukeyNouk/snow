@@ -36,6 +36,7 @@
 | [URI D01](architecture/research/import-iteration-02.md), [code review D01](architecture/reviews/iteration-02.md), [обработка](architecture/reviews/iteration-02-response.md) | Ограниченное исследование и независимое ревью первой реализации |
 | [ADR-005](architecture/decisions/ADR-005-daemon-connect.md), [исследование D02](architecture/research/daemon-iteration-03.md), [ревью](architecture/reviews/iteration-03.md), [обработка](architecture/reviews/iteration-03-response.md), [план VM](architecture/testing/daemon-vm.md) | Proposed устройство daemon/connect, независимая оценка, исправления и ещё не выполненная сетевая проверка |
 | [VM D03](architecture/testing/daemon-vm-results.md), [ревью](architecture/reviews/iteration-04.md), [ответ](architecture/reviews/iteration-04-response.md), [инструменты](../scripts/vm/README.md) | Реальные VLESS/Hy2, исправления DNS/ip namespace, результаты и ограничения стенда |
+| [Установка и rollback](../scripts/deploy/README.md), [legacy map](architecture/research/legacy-cutover.md), [ревью](architecture/reviews/iteration-05.md), [ответ](architecture/reviews/iteration-05-response.md) | D04: скрипты для самостоятельного запуска владельцем,17 offline tests; реальное переключение не выполнялось |
 | [iteration-01.md](architecture/reviews/iteration-01.md), [iteration-01-response.md](architecture/reviews/iteration-01-response.md) | Независимая оценка и обработка девяти замечаний |
 
 ## Право принятия решений
