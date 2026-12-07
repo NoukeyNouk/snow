@@ -2,11 +2,11 @@
 
 Разрабатываемый VPN-клиент для Linux/Arch. Реализованы **каталог профилей, терминальное меню, системный демон и команды подключения** на Rust.
 
-D02 добавляет connect/disconnect/status, autoconnect/recovery, отдельный sing-box engine и запуск приложений в полном IPv4-туннеле. Код и конфигурации проверены без установки; **реальный handshake и Linux datapath ещё не испытаны в VM**. Split-правила пока не перенесены. Прежний клиент `../Mega_vpn` остаётся отдельным: его скрипты и рабочие настройки не менялись.
+D02 добавляет connect/disconnect/status, autoconnect/recovery, отдельный sing-box engine и запуск приложений в полном IPv4-туннеле. В отдельной Arch VM проверены **реальные VLESS/TLS и Hysteria2 соединения, TUN, launch, stop и восстановление**. [Результаты D03](docs/architecture/testing/daemon-vm-results.md). На основной машине сервис ещё не установлен. Split-правила пока не перенесены. Прежний клиент `../Mega_vpn` остаётся отдельным: его скрипты и рабочие настройки не менялись.
 
 ## Запуск
 
-Нужны Linux, Rust/Cargo (объявленный минимум 1.89; проверено на 1.95). Зависимости зафиксированы в Cargo.lock. Никаких root-прав для каталога не требуется.
+Нужны Linux≥5.2, Rust/Cargo (объявленный минимум 1.89; проверено на 1.95). Зависимости зафиксированы в Cargo.lock. Никаких root-прав для каталога не требуется.
 
 ```sh
 cargo build --locked
@@ -36,7 +36,7 @@ snow-client profiles remove ID REVISION
 
 ## Подключение и установка в тестовой VM
 
-Нужны systemd/logind, iproute2, nftables, curl, sysctl, useradd и sing-box с gVisor, QUIC и uTLS. Синтетические полные конфигурации приняты установленным sing-box **1.14.8**; другие версии и реальный TUN требуют проверки по [плану VM](docs/architecture/testing/daemon-vm.md). На рабочем хосте установка и запуск не выполнялись.
+Нужны systemd/logind, iproute2, nftables, curl, sysctl, useradd и sing-box с gVisor, QUIC и uTLS. Синтетические полные конфигурации приняты установленным sing-box **1.14.8**; этот же engine прошёл реальные базовые проверки в Arch VM. Другие версии и оставшиеся fault-сценарии требуют проверки по [плану VM](docs/architecture/testing/daemon-vm.md). На рабочем хосте установка и запуск не выполнялись.
 
 Соберите binary и выполните следующие административные команды **в одноразовой VM**. UID 1000 — пример существующей локальной учётной записи владельца; замените его фактическим UID VM.
 
@@ -109,7 +109,7 @@ cargo test --locked --all-targets
 python3 tests/test_tui.py
 ```
 
-Тесты используют только синтетические credentials и отдельные временные каталоги. Они не подключают VPN и не изменяют сеть. PTY-тесты проверяют скрытый ограниченный по объёму ввод и восстановление echo при завершении, Ctrl+C и SIGTERM; обработаны также SIGINT/SIGHUP. Неперехватываемый SIGKILL не даёт приложению выполнить очистку. Fake Backend и Unix-socket тесты покрывают controller, rollback, pins, UID, stale autoconnect, session epochs, deadlines и bounded launch. `sing-box check` проверяет только синтетические конфиги. Протокольная совместимость, запуск штатных units, отсутствие утечек и время блокировки требуют отдельной VM; [ревью и исправления](docs/architecture/reviews/iteration-03-response.md).
+Тесты используют только синтетические credentials и отдельные временные каталоги. Они не подключают VPN и не изменяют сеть. PTY-тесты проверяют скрытый ограниченный по объёму ввод и восстановление echo при завершении, Ctrl+C и SIGTERM; обработаны также SIGINT/SIGHUP. Неперехватываемый SIGKILL не даёт приложению выполнить очистку. Fake Backend и Unix-socket тесты покрывают controller, rollback, pins, UID, stale autoconnect, session epochs, deadlines и bounded launch. `sing-box check` проверяет только синтетические конфиги. Штатные units и базовый datapath проверены в [VM D03](docs/architecture/testing/daemon-vm-results.md); это не полная матрица совместимости или доказательство отсутствия всех утечек. [Ревью D03 и исправления](docs/architecture/reviews/iteration-04-response.md), [инструменты стенда](scripts/vm/README.md).
 
 ## Разработка
 

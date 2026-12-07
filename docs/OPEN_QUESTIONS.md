@@ -35,3 +35,9 @@
 4. JSON/шифрование и административная смена owner: JSON остаётся внутренним рабочим форматом; шифрования, zeroize и миграции UID пока нет.
 
 [План VM](architecture/testing/daemon-vm.md), [ревью и обработка](architecture/reviews/iteration-03-response.md). Эти вопросы не требуют повторного выбора уже принятых Rust/TUI/одной сессии/автоотката.
+
+## После фактической VM D03
+
+[Сервис работает в стенде](architecture/testing/daemon-vm-results.md): VLESS/TLS и Hy2, connect/launch, stop/lease, login/logout/linger и recovery проверены. Измерения одного стенда не утверждают SLA и не закрывают все варианты протоколов/отказов. Подтверждён host NSS Unix IPC за границей расширенной изоляции Q7. App bounding mask сохраняется при пустых действующих caps/NNP1.
+
+Открыт ближайший административный вопрос: устанавливать ли эту проверенную сборку на основной хост для назначенного владельца. До отдельного явного задания host install/start не выполняются. Root capabilities/топология ADR-005, бюджеты и очередность split остаются вопросами владельца; VM evidence не переводит Proposed в Accepted.
