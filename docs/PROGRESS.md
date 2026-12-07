@@ -6,7 +6,7 @@
 
 Install от обычного пользователя: Cargo build, выбранный/скрыто импортируемый профиль, sudo, root-only backup/journal, маски old units, Rust install, проверка Ready и enable. run-vpn переключается на новый launcher. Restore прекращает new и возвращает старые файлы/активность/launcher, сохраняя namespaces и профили. [Инструкция](../scripts/deploy/README.md), [ограниченная карта legacy](architecture/research/legacy-cutover.md), [ревью](architecture/reviews/iteration-05.md), [обработка](architecture/reviews/iteration-05-response.md).
 
-Пройдены17 offline tests с временными файлами/fake units, sh -n, Python compilation и help. Реальный cutover не выполнялся. Изменения в feature/install-rollback, затем Gitflow-интеграция в develop; main/remote не меняются. Следующий шаг — самостоятельный запуск владельцем по инструкции и проверка результата; новые функции/расширенная миграция сейчас не разрабатываются.
+Пройдены17 offline tests с временными файлами/fake units, sh -n, Python compilation и help. Реальный cutover не выполнялся. Реализация5710534 слита merge --no-ff eb5b9de в develop; feature закрыта, main/remote не менялись. 654 локальные ссылки/line bounds/fences проверены, diff --check чист. Следующий шаг — самостоятельный запуск владельцем по инструкции и проверка результата; новые функции/расширенная миграция сейчас не разрабатываются.
 
 ## D03: сервис проверен в VM
 

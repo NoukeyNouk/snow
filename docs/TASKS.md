@@ -5,7 +5,7 @@
 - Готовы install-new.sh и restore-old.sh; [инструкция](../scripts/deploy/README.md).
 - Закрытый backup, standalone restore, auto rollback, Ready и run-vpn switch;17 mock-тестов пройдены.
 - Ограниченный Luna/high аудит legacy и один Sol/high независимый review; замечания обработаны координатором.
-- Рабочая система не переключалась: владелец запускает сам. Продолжение — по его результату.
+- Gitflow: 5710534 → merge eb5b9de в develop, feature закрыта. Рабочая система не переключалась: владелец запускает сам. Продолжение — по его результату.
 
 ## D03: VM-проверка сервиса
 
