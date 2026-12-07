@@ -287,29 +287,51 @@ fn is_netns(file: &File) -> Result<bool, Stage> {
     // NS_GET_NSTYPE (_IO(0xb7, 3)) returns the CLONE_NEW* namespace type.
     Ok(unsafe { libc::ioctl(file.as_raw_fd(), 0xb703) } == libc::CLONE_NEWNET)
 }
-// SAFETY: called only after fork; buffers allocated in the parent.
-fn bind_dns(source: &std::ffi::CStr) -> std::io::Result<()> {
-    unsafe {
-        if libc::unshare(libc::CLONE_NEWNS) != 0
-            || libc::mount(
-                std::ptr::null(),
-                c"/".as_ptr(),
-                std::ptr::null(),
-                libc::MS_REC | libc::MS_PRIVATE,
-                std::ptr::null(),
-            ) != 0
-            || libc::mount(
-                source.as_ptr(),
-                c"/etc/resolv.conf".as_ptr(),
-                std::ptr::null(),
-                libc::MS_BIND,
-                std::ptr::null(),
-            ) != 0
-        {
-            return Err(std::io::Error::last_os_error());
-        }
+// SAFETY: called only after fork; only libc syscalls, no path from the owner.
+fn bind_dns(resolver: &File) -> std::io::Result<()> {
+    // A proc-fd bind after unshare refers to a mount in the OLD mount namespace
+    // and is rejected with EINVAL. Clone the validated file into a detached mount
+    // before unshare, then attach it in the child's private mount namespace.
+    // Linux >= 5.2; no pathname fallback and no directory-wide /etc/netns mounts.
+    let tree = unsafe {
+        libc::syscall(
+            libc::SYS_open_tree,
+            resolver.as_raw_fd(),
+            c"".as_ptr(),
+            1_u32 | libc::O_CLOEXEC as u32 | libc::AT_EMPTY_PATH as u32,
+        )
+    };
+    if tree < 0 {
+        return Err(std::io::Error::last_os_error());
     }
-    Ok(())
+    let result = (|| {
+        unsafe {
+            if libc::unshare(libc::CLONE_NEWNS) != 0
+                || libc::mount(
+                    std::ptr::null(),
+                    c"/".as_ptr(),
+                    std::ptr::null(),
+                    libc::MS_REC | libc::MS_PRIVATE,
+                    std::ptr::null(),
+                ) != 0
+                || libc::syscall(
+                    libc::SYS_move_mount,
+                    tree as libc::c_int,
+                    c"".as_ptr(),
+                    libc::AT_FDCWD,
+                    c"/etc/resolv.conf".as_ptr(),
+                    0x04_u32 | 0x10_u32,
+                ) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    })();
+    unsafe {
+        libc::close(tree as libc::c_int);
+    }
+    result
 }
 
 #[derive(Serialize, Deserialize)]
@@ -469,7 +491,7 @@ impl LinuxBackend {
                 fs::remove_file(self.ns_path()).map_err(|_| Stage::Ownership)?;
                 return Ok(false);
             }
-            if self.interfaces()?.iter().any(|n| n != "lo") {
+            if self.interfaces_with(&handle)?.iter().any(|n| n != "lo") {
                 return Err(Stage::Ownership);
             }
             self.write_marker(Some((meta.dev(), meta.ino())))?;
@@ -564,9 +586,6 @@ impl LinuxBackend {
     ) -> Result<(bool, Vec<u8>), Stage> {
         let ns = self.namespace_file()?;
         let resolver = if dns { Some(self.dns_file()?) } else { None };
-        let source = resolver
-            .as_ref()
-            .map(|f| CString::new(format!("/proc/self/fd/{}", f.as_raw_fd())).unwrap());
         let mut cmd = Command::new(program);
         cmd.args(args)
             .env_clear()
@@ -589,10 +608,9 @@ impl LinuxBackend {
                 if libc::setns(ns.as_raw_fd(), libc::CLONE_NEWNET) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
-                if let Some(source) = &source {
-                    bind_dns(source)?;
+                if let Some(resolver) = &resolver {
+                    bind_dns(resolver)?;
                 }
-                let _ = &resolver;
                 Ok(())
             });
         }
@@ -634,8 +652,35 @@ impl LinuxBackend {
         }
     }
     fn interfaces(&self) -> Result<Vec<String>, Stage> {
-        let data = text("/usr/bin/ip", &["-n", &self.ns(), "-j", "link", "show"])
-            .ok_or(Stage::Ownership)?;
+        self.interfaces_with(&self.namespace_file()?)
+    }
+    fn interfaces_with(&self, namespace: &File) -> Result<Vec<String>, Stage> {
+        // Pending creation already validated this handle before checking lo.
+        // Do not use ip -n: it performs the same implicit /etc/netns mounts as exec.
+        let namespace = namespace.try_clone().map_err(|_| Stage::Ownership)?;
+        let mut cmd = Command::new("/usr/bin/ip");
+        cmd.args(["-j", "link", "show"])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("LANG", "C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        // SAFETY: only setns on a validated, owned handle before exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::setns(namespace.as_raw_fd(), libc::CLONE_NEWNET) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let (ok, data) =
+            execute(cmd, None, Duration::from_secs(3)).map_err(|_| Stage::Ownership)?;
+        if !ok {
+            return Err(Stage::Ownership);
+        }
+        let data = String::from_utf8(data).map_err(|_| Stage::Ownership)?;
         let rows: Vec<serde_json::Value> =
             serde_json::from_str(&data).map_err(|_| Stage::Ownership)?;
         rows.into_iter()
@@ -771,11 +816,7 @@ impl Backend for LinuxBackend {
             "-w",
             "net.ipv6.conf.all.disable_ipv6=1",
         ])?;
-        run(
-            "/usr/bin/ip",
-            &["-n", &self.ns(), "link", "set", "lo", "up"],
-            Stage::Namespace,
-        )?;
+        self.ns_run(&["/usr/bin/ip", "link", "set", "lo", "up"])?;
         self.resolver()?;
         let config = backend::engine_config(&profile.connection, self.owner.uid)
             .map_err(|_| Stage::Config)?;
@@ -829,37 +870,23 @@ impl Backend for LinuxBackend {
             &["link", "set", "dev", &self.tun(), "netns", &self.ns()],
             Stage::Namespace,
         )?;
-        run(
+        self.ns_run(&[
             "/usr/bin/ip",
-            &[
-                "-n",
-                &self.ns(),
-                "address",
-                "replace",
-                "172.31.255.1/30",
-                "dev",
-                &self.tun(),
-            ],
-            Stage::Namespace,
-        )?;
-        run(
+            "address",
+            "replace",
+            "172.31.255.1/30",
+            "dev",
+            &self.tun(),
+        ])?;
+        self.ns_run(&["/usr/bin/ip", "link", "set", &self.tun(), "up"])?;
+        self.ns_run(&[
             "/usr/bin/ip",
-            &["-n", &self.ns(), "link", "set", &self.tun(), "up"],
-            Stage::Namespace,
-        )?;
-        run(
-            "/usr/bin/ip",
-            &[
-                "-n",
-                &self.ns(),
-                "route",
-                "replace",
-                "default",
-                "dev",
-                &self.tun(),
-            ],
-            Stage::Namespace,
-        )?;
+            "route",
+            "replace",
+            "default",
+            "dev",
+            &self.tun(),
+        ])?;
         Ok(())
     }
     fn close(&mut self) -> Result<(), Stage> {
@@ -954,8 +981,6 @@ impl Backend for LinuxBackend {
         }
         let ns = self.namespace_file()?;
         let resolver = self.dns_file()?;
-        let source = CString::new(format!("/proc/self/fd/{}", resolver.as_raw_fd()))
-            .map_err(|_| Stage::Launch)?;
         let cwd = CString::new(cwd).map_err(|_| Stage::Launch)?;
         let account = Account::by_uid(self.owner.uid).map_err(|_| Stage::Launch)?;
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -980,8 +1005,7 @@ impl Backend for LinuxBackend {
                 if libc::setns(ns.as_raw_fd(), libc::CLONE_NEWNET) != 0 {
                     return Err(fail());
                 }
-                bind_dns(&source)?;
-                let _ = &resolver;
+                bind_dns(&resolver)?;
                 if libc::setgroups(account.groups.len(), account.groups.as_ptr()) != 0
                     || libc::setgid(account.gid) != 0
                     || libc::setuid(account.uid) != 0
