@@ -91,9 +91,7 @@ pub fn install_cleanup() -> Result<(), Error> {
 }
 
 pub fn read_secret() -> Result<String, Error> {
-    let terminal = Terminal::open()?;
-    print!("VPN URI (ввод скрыт): ");
-    io::stdout().flush().map_err(|_| Error::InvalidInput)?;
+    let mut terminal = Terminal::open()?;
     let reader = terminal
         .file
         .try_clone()
@@ -106,6 +104,10 @@ pub fn read_secret() -> Result<String, Error> {
         .input_reader(reader)
         .output_discard()
         .build();
+    // Keep stdout machine-readable when the installer captures the JSON reply.
+    write!(terminal.file, "VPN URI (ввод скрыт): ")
+        .and_then(|_| terminal.file.flush())
+        .map_err(|_| Error::InvalidInput)?;
     let result = rpassword::read_password_with_config(config)
         .map_err(|_| Error::InvalidInput)
         .and_then(|secret| {
@@ -123,6 +125,6 @@ pub fn read_secret() -> Result<String, Error> {
         }
     }
     terminal.restore();
-    println!();
+    writeln!(terminal.file).map_err(|_| Error::InvalidInput)?;
     result
 }

@@ -260,4 +260,24 @@ class MigrationTests(unittest.TestCase):
         self.assertTrue(launcher.is_symlink());self.assertEqual(os.readlink(launcher),'/usr/local/lib/mega-vpn/run-vpn.sh')
 
 
+class ErrorMessageTests(unittest.TestCase):
+    def test_profile_setup_failure_does_not_claim_a_backup_or_rollback(self):
+        stream=io.StringIO()
+        with contextlib.redirect_stderr(stream):
+            m.report_error(json.JSONDecodeError('synthetic parser error','SYNTHETIC_PRIVATE_URI',0),'install')
+        message=stream.getvalue()
+        self.assertIn('JSON',message)
+        self.assertIn('Старые службы этим запуском не изменялись',message)
+        self.assertNotIn('/var/lib/',message)
+        self.assertNotIn('sudo',message)
+        self.assertNotIn('SYNTHETIC_PRIVATE_URI',message)
+
+    def test_subprocess_failure_never_prints_command_or_captured_secrets(self):
+        stream=io.StringIO()
+        error=subprocess.CalledProcessError(1,['SYNTHETIC_PRIVATE_ARG'],output=b'SYNTHETIC_PRIVATE_OUTPUT',stderr=b'SYNTHETIC_PRIVATE_ERROR')
+        with contextlib.redirect_stderr(stream):m.report_error(error,'install')
+        self.assertNotIn('SYNTHETIC_PRIVATE',stream.getvalue())
+        self.assertIn('Команда подготовки',stream.getvalue())
+
+
 if __name__=='__main__':unittest.main()
