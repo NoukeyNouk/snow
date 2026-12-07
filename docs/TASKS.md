@@ -9,7 +9,7 @@
 | Исправление runtime defects | 01d4524, open_tree/move_mount и отказ от ip -n auto binds |
 | Lifecycle/security/failures | Последние suites exit0, [результаты и непокрытые варианты](architecture/testing/daemon-vm-results.md) |
 | Независимое ревью | [Sol/high](architecture/reviews/iteration-04.md), [обработка](architecture/reviews/iteration-04-response.md), Python harness усилен |
-| Gitflow | Feature → develop merge --no-ff после проверок; main/remote не изменяются |
+| Gitflow | Выполнено: 01d4524 + a9e5977 → merge beda464 в develop, feature закрыта; main/remote не изменены |
 | Host install/start | Не выполнены, требуют отдельного явного задания |
 
 ## D02: демон и подключение
