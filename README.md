@@ -34,6 +34,22 @@ snow-client profiles remove ID REVISION
 
 `replace` читает новый ключ скрыто/из stdin, сохраняя имя и UUID. Устаревшая ревизия возвращает `revision_conflict`. `select` сохраняет предпочтение для autoconnect при login. Действующий snapshot не меняется от rename/replace; используемый UUID нельзя удалить до подтверждённого disconnect.
 
+## Установка вместо старого клиента и откат
+
+Из обычного пользовательского терминала:
+
+```sh
+./scripts/install-new.sh
+```
+
+Для возврата старого демона:
+
+```sh
+./scripts/restore-old.sh
+```
+
+Скрипты сами вызывают sudo; install сначала собирает binary и выбирает/импортирует профиль без root. Backup сохраняется вне проекта, при ошибке подключения нового выполняется откат. [Порядок, условия и команда отката без checkout](scripts/deploy/README.md). Эти скрипты на рабочей системе агентом не запускались.
+
 ## Подключение и установка в тестовой VM
 
 Нужны systemd/logind, iproute2, nftables, curl, sysctl, useradd и sing-box с gVisor, QUIC и uTLS. Синтетические полные конфигурации приняты установленным sing-box **1.14.8**; этот же engine прошёл реальные базовые проверки в Arch VM. Другие версии и оставшиеся fault-сценарии требуют проверки по [плану VM](docs/architecture/testing/daemon-vm.md). На рабочем хосте установка и запуск не выполнялись.
