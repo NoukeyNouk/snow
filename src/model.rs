@@ -276,6 +276,8 @@ pub struct Profile {
     pub revision: u64,
     pub name: String,
     pub connection: Connection,
+    #[serde(default)]
+    pub split_routing: bool,
 }
 
 fn unsafe_display(c: char) -> bool {
@@ -298,6 +300,7 @@ pub struct ProfileSummary {
     pub server: String,
     pub port: u16,
     pub selected: bool,
+    pub split_routing: bool,
 }
 
 impl Profile {
@@ -319,6 +322,7 @@ impl Profile {
             },
             port,
             selected: selected == Some(self.id),
+            split_routing: self.split_routing,
         }
     }
 }

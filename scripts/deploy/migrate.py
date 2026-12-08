@@ -435,6 +435,11 @@ class Migration:
             if instance.is_symlink() and os.readlink(instance) == '/dev/null': instance.unlink(); sync_dir(instance.parent)
             self.s.ctl('daemon-reload')
             self.s.userctl(self.m, 'daemon-reload')
+            rules = self.s.path('/var/lib/mega-vpn-rules')
+            if all((rules / (group + '-' + kind + '.srs')).is_file()
+                   for group in ('block', 'proxy', 'direct') for kind in ('domain', 'ip')):
+                self.s.client(self.m, 'split', 'on')
+                print('Перенесено разделение трафика: используются существующие SRS-правила.', flush=True)
             self.s.ctl('start', DAEMON)
             result = self.s.client(self.m, 'connect')
             need(json.loads(result.stdout)['status']['phase'] == 'ready', 'Новый VPN не подтвердил Ready.')

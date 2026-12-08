@@ -233,6 +233,7 @@ impl Store {
         let profile = Profile {
             id: Uuid::new_v4(),
             revision: 1,
+            split_routing: false,
             name,
             connection: imported.connection,
         };
@@ -324,6 +325,24 @@ impl Store {
             return Err(Error::Conflict);
         }
         callback(profile)
+    }
+
+    /// Persist the selected profile's routing preference; connect applies it.
+    pub fn set_split(&self, enabled: bool) -> Result<(), Error> {
+        let _lock = self.lock()?;
+        let mut catalog = self.load()?;
+        let id = catalog.selected.ok_or(Error::NotFound)?;
+        let profile = catalog
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or(Error::NotFound)?;
+        if profile.split_routing != enabled {
+            profile.split_routing = enabled;
+            profile.revision = profile.revision.checked_add(1).ok_or(Error::Limit)?;
+            self.save(&catalog)?;
+        }
+        Ok(())
     }
 
     /// Selection persists preference only. It never means an active connection.

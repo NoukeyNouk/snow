@@ -204,6 +204,7 @@ impl<B: Backend> Controller<B> {
         self.backend.close()?;
         self.status.pinned = vec![ProfileRef::from(p)];
         self.status.phase = Phase::Preparing;
+        self.status.full_tunnel = !p.split_routing;
         self.status.last_health_unix = None;
         self.publish()?;
         if !self.backend.owner_present() || self.stop.load(Ordering::Relaxed) {
@@ -741,6 +742,7 @@ mod tests {
         Profile {
             id: Uuid::new_v4(),
             revision: 1,
+            split_routing: false,
             name: p.name,
             connection: p.connection,
         }

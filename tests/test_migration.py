@@ -120,6 +120,22 @@ class MigrationTests(unittest.TestCase):
     def install(self):
         self.tool.install(os.getuid(),'sing-box.service','hy2-vpn',Path('/synthetic/catalog'),self.binary,b'# standalone synthetic')
 
+    def test_existing_srs_enables_split_before_connect(self):
+        rules = self.sys.path('/var/lib/mega-vpn-rules')
+        rules.mkdir(parents=True)
+        for group in ('block', 'proxy', 'direct'):
+            for kind in ('domain', 'ip'):
+                (rules / (group + '-' + kind + '.srs')).write_bytes(b'synthetic')
+        calls = []
+        original = self.sys.client
+        def client(manifest, *args, **kwargs):
+            calls.append(args)
+            return original(manifest, *args, **kwargs)
+        self.sys.client = client
+        self.install()
+        self.assertLess(calls.index(('split', 'on')), calls.index(('connect',)))
+        self.assertEqual(self.tool.m['stage'], 'new_active')
+
     def test_success_and_standalone_rollback_preserve_secret_and_original_state(self):
         self.install()
         self.assertEqual(self.tool.m['stage'],'new_active')

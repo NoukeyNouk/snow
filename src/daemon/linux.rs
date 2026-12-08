@@ -372,6 +372,36 @@ pub struct LinuxBackend {
     last_logged: Option<(Phase, Option<Stage>)>,
 }
 impl LinuxBackend {
+    fn validate_split_rules(&self) -> Result<(), Stage> {
+        let legacy_uid = Account::by_name("sing-box").ok().map(|a| a.uid);
+        let trusted = |m: &fs::Metadata| {
+            (m.uid() == 0 || Some(m.uid()) == legacy_uid)
+                && m.uid() != self.owner.uid
+                && m.mode() & 0o022 == 0
+        };
+        for parent in ["/var", "/var/lib"] {
+            let m = fs::symlink_metadata(parent).map_err(|_| Stage::Config)?;
+            if !m.is_dir() || m.uid() != 0 || m.mode() & 0o022 != 0 {
+                return Err(Stage::Config);
+            }
+        }
+        let directory = Path::new(backend::LEGACY_RULE_DIR);
+        let m = fs::symlink_metadata(directory).map_err(|_| Stage::Config)?;
+        if !m.is_dir() || !trusted(&m) || m.mode() & 0o005 != 0o005 {
+            return Err(Stage::Config);
+        }
+        for group in backend::RULE_GROUPS {
+            for kind in backend::RULE_KINDS {
+                let m = fs::symlink_metadata(directory.join(format!("{group}-{kind}.srs")))
+                    .map_err(|_| Stage::Config)?;
+                if !m.is_file() || !trusted(&m) || m.nlink() != 1 || m.mode() & 0o004 == 0 {
+                    return Err(Stage::Config);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn new(uid: u32) -> Result<Self, Error> {
         // SAFETY: geteuid has no arguments and does not mutate credentials.
         if unsafe { libc::geteuid() } != 0 || uid == 0 {
@@ -818,8 +848,10 @@ impl Backend for LinuxBackend {
         ])?;
         self.ns_run(&["/usr/bin/ip", "link", "set", "lo", "up"])?;
         self.resolver()?;
-        let config = backend::engine_config(&profile.connection, self.owner.uid)
-            .map_err(|_| Stage::Config)?;
+        if profile.split_routing {
+            self.validate_split_rules()?;
+        }
+        let config = backend::profile_config(profile, self.owner.uid).map_err(|_| Stage::Config)?;
         let path = self.private.join("engine.json");
         atomic(
             &path,
@@ -933,6 +965,8 @@ impl Backend for LinuxBackend {
                 "2",
                 "--max-time",
                 "4",
+                "--local-port",
+                backend::PROBE_PORTS,
                 "--output",
                 "/dev/null",
                 "--write-out",

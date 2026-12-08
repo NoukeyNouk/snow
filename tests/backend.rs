@@ -54,3 +54,93 @@ fn installed_sing_box_checks_synthetic_full_configs_without_starting() {
         assert!(result.success(), "synthetic config {i} rejected");
     }
 }
+
+#[test]
+fn split_reuses_legacy_priority_dns_and_full_mode_removes_all_policy() {
+    use snow_client::model::Profile;
+    let imported = parse_uri(HY2).unwrap();
+    let mut profile = Profile {
+        id: uuid::Uuid::new_v4(),
+        revision: 1,
+        name: imported.name,
+        connection: imported.connection,
+        split_routing: true,
+    };
+    let mut config = backend::profile_config(&profile, 1000).unwrap();
+    let rules = config["route"]["rules"].as_array().unwrap();
+    assert_eq!(rules[2]["source_port_range"][0], "61441:61490");
+    for (index, tag, action) in [
+        (3, "user-block-domain", "reject"),
+        (4, "user-proxy-domain", "route"),
+        (5, "user-direct-domain", "route"),
+        (7, "user-block-ip", "reject"),
+        (8, "user-proxy-ip", "route"),
+        (9, "user-direct-ip", "route"),
+    ] {
+        assert_eq!(rules[index]["rule_set"][0], tag);
+        assert_eq!(rules[index]["action"], action);
+    }
+    assert_eq!(rules[6]["action"], "resolve");
+    assert_eq!(config["dns"]["rules"][0]["action"], "reject");
+    assert_eq!(config["dns"]["rules"][1]["server"], "dns-remote");
+    assert_eq!(config["dns"]["rules"][2]["server"], "dns-direct");
+    assert_eq!(config["dns"]["servers"][0]["detour"], "proxy");
+    assert_eq!(config["route"]["final"], "proxy");
+    assert_eq!(config["route"]["rule_set"].as_array().unwrap().len(), 6);
+    let firewall = backend::firewall(1000);
+    assert!(
+        firewall
+            .find("meta skuid != 0 tcp sport 61441-61490")
+            .unwrap()
+            < firewall.find("meta skuid @ready").unwrap()
+    );
+
+    // Only synthetic temporary rules are read by sing-box. No live policy/network.
+    if std::path::Path::new("/usr/bin/sing-box").exists() {
+        let temp = Temp::new();
+        for kind in backend::RULE_KINDS {
+            let rule = if kind == "domain" {
+                serde_json::json!({"domain_suffix":["example.invalid"]})
+            } else {
+                serde_json::json!({"ip_cidr":["192.0.2.0/24"]})
+            };
+            let source = temp.0.join(format!("{kind}.json"));
+            let binary = temp.0.join(format!("{kind}.srs"));
+            fs::write(
+                &source,
+                serde_json::to_vec(&serde_json::json!({"version":3,"rules":[rule]})).unwrap(),
+            )
+            .unwrap();
+            assert!(
+                Command::new("/usr/bin/sing-box")
+                    .args(["rule-set", "compile"])
+                    .arg(&source)
+                    .arg("-o")
+                    .arg(&binary)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            for set in config["route"]["rule_set"].as_array_mut().unwrap() {
+                if set["tag"].as_str().unwrap().ends_with(kind) {
+                    set["path"] = serde_json::json!(binary);
+                }
+            }
+        }
+        let path = temp.0.join("split.json");
+        fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+        assert!(
+            Command::new("/usr/bin/sing-box")
+                .args(["check", "-c"])
+                .arg(path)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    profile.split_routing = false;
+    assert_eq!(
+        backend::profile_config(&profile, 1000).unwrap(),
+        backend::engine_config(&profile.connection, 1000).unwrap()
+    );
+}
