@@ -25,6 +25,7 @@ snow-client [--data-dir PATH] profiles remove ID REVISION
 snow-client [--data-dir PATH] profiles select ID REVISION
 snow-client [--data-dir PATH] status
 snow-client [--data-dir PATH] connect [ID [REVISION]]
+snow-client [--data-dir PATH] split on|off|status
 snow-client disconnect
 snow-client launch -- PROGRAM [ARG...]
 snow-client install --owner-uid UID  (только администратор)
@@ -93,6 +94,7 @@ fn run() -> Result<(), Error> {
         command.as_slice(),
         ["tui"]
             | ["status"]
+            | ["split", "on" | "off" | "status"]
             | ["connect"]
             | ["connect", _]
             | ["connect", _, _]
@@ -123,6 +125,14 @@ fn run() -> Result<(), Error> {
         ["connect"] => connect(&store, None, None),
         ["connect", id] => connect(&store, Some(parse_id(id)?), None),
         ["connect", id, rev] => connect(&store, Some(parse_id(id)?), Some(revision(rev)?)),
+        ["split", mode @ ("on" | "off")] => {
+            store.set_split(*mode == "on")?;
+            println!("Режим сохранён. Выполните snow-client connect для применения.");
+            Ok(())
+        }
+        ["split", "status"] => store.with_profile(None, None, |p| {
+            print_json(&serde_json::json!({"split_routing":p.split_routing,"revision":p.revision}))
+        }),
         ["status"] => show_status(&store),
         ["tui"] => tui(&store),
         _ => Err(Error::Unsupported),
@@ -244,7 +254,7 @@ fn tui(store: &Store) -> Result<(), Error> {
     rows(store)?;
     loop {
         println!(
-            "\n1 Список   2 Импорт   3 Выбрать профиль   4 Переименовать\n5 Заменить ключ   6 Удалить   7 Подключить выбранный\n8 Отключить   9 Состояние   0 Выход"
+            "\n1 Список   2 Импорт   3 Выбрать профиль   4 Переименовать\n5 Заменить ключ   6 Удалить   7 Подключить выбранный\n8 Отключить   9 Состояние   10 Разделение трафика   0 Выход"
         );
         let action = prompt("> ")?;
         let result = match action.as_str() {
@@ -254,6 +264,19 @@ fn tui(store: &Store) -> Result<(), Error> {
                 .request(Request::Disconnect)
                 .and_then(show_reply_tui),
             "9" => show_status_tui(),
+            "10" => (|| {
+                let enabled = store.with_profile(None, None, |p| Ok(!p.split_routing))?;
+                store.set_split(enabled)?;
+                println!(
+                    "Разделение трафика {}. Пункт 7 применит режим.",
+                    if enabled {
+                        "включено"
+                    } else {
+                        "выключено"
+                    }
+                );
+                Ok(())
+            })(),
             "1" => rows(store).map(|_| ()),
             "2" => (|| {
                 let parsed = parse_uri(&read_secret()?)?;
@@ -422,7 +445,8 @@ fn display_status(status: &Status) {
             Phase::Idle => "Отключено. Сеть запущенных через VPN приложений закрыта.",
             Phase::Preparing => "Подготавливается подключение; трафик приложений закрыт.",
             Phase::Checking => "Проверяется туннель; трафик приложений закрыт.",
-            Phase::Ready => "Подключено. Полный туннель, IPv6 заблокирован.",
+            Phase::Ready if status.full_tunnel => "Подключено. Полный туннель, IPv6 заблокирован.",
+            Phase::Ready => "Подключено. Разделение block/proxy/direct, IPv6 заблокирован.",
             Phase::Isolated =>
                 "Туннель недоступен. Трафик приложений закрыт; демон восстанавливает связь.",
             Phase::IsolationUnknown =>

@@ -161,6 +161,7 @@ fn public_view_and_debug_sanitize_old_secret_labels() {
     let profile = Profile {
         id: uuid::Uuid::new_v4(),
         revision: 1,
+        split_routing: false,
         name: "SYNTHETIC_PASSWORD".into(),
         connection: imported.connection,
     };
@@ -185,4 +186,29 @@ fn public_view_and_debug_sanitize_old_secret_labels() {
         store.rename(p.id, 1, "SYNTHETIC_PASSWORD".into()),
         Err(Error::InvalidName)
     );
+}
+
+#[test]
+fn split_preference_is_revisioned_idempotent_and_backwards_compatible() {
+    let temp = Temp::new();
+    let store = Store::open(temp.data()).unwrap();
+    assert!(store.set_split(true).is_err());
+    let p = store.import(parse_uri(HY2).unwrap(), None).unwrap();
+    store.select(p.id, p.revision).unwrap();
+    store.set_split(true).unwrap();
+    store.set_split(true).unwrap();
+    store
+        .with_profile(None, None, |p| {
+            assert!(p.split_routing);
+            assert_eq!(p.revision, 2);
+            let mut old = serde_json::to_value(p).unwrap();
+            old.as_object_mut().unwrap().remove("split_routing");
+            let old: snow_client::model::Profile = serde_json::from_value(old).unwrap();
+            assert!(!old.split_routing);
+            Ok(())
+        })
+        .unwrap();
+    store.set_split(false).unwrap();
+    assert!(!store.list().unwrap()[0].split_routing);
+    assert_eq!(store.list().unwrap()[0].revision, 3);
 }
