@@ -438,6 +438,11 @@ fn show_status_tui() -> Result<(), Error> {
     }
 }
 fn display_status(status: &Status) {
+    if status.phase == Phase::Ready && status.last_health_unix.is_none() {
+        println!(
+            "Активная проверка VPN отключена: доступность удалённого сервера не подтверждена."
+        );
+    }
     println!(
         "{}",
         match status.phase {

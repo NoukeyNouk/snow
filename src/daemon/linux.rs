@@ -370,6 +370,7 @@ pub struct LinuxBackend {
     apps: Vec<Child>,
     launching: Option<thread::JoinHandle<()>>,
     last_logged: Option<(Phase, Option<Stage>)>,
+    remote_probe_enabled: bool,
 }
 impl LinuxBackend {
     fn validate_split_rules(&self) -> Result<(), Stage> {
@@ -443,6 +444,11 @@ impl LinuxBackend {
             Err(_) => return Err(Error::UnsafeStorage),
         };
 
+        let remote_probe_enabled =
+            std::env::var_os("SNOW_CLIENT_DISABLE_PROBE").is_none_or(|value| value != "1");
+        if !remote_probe_enabled {
+            eprintln!("snow-client remote_probe=disabled; remote connectivity is not verified");
+        }
         Ok(Self {
             owner,
             namespace,
@@ -451,6 +457,7 @@ impl LinuxBackend {
             apps: vec![],
             launching: None,
             last_logged: None,
+            remote_probe_enabled,
         })
     }
     pub fn pins(&self) -> Result<Vec<ProfileRef>, Error> {
@@ -954,6 +961,9 @@ impl Backend for LinuxBackend {
         {
             return false;
         }
+        if !self.remote_probe_enabled {
+            return true;
+        }
         let result = self.ns_command(
             "/usr/bin/curl",
             &[
@@ -979,6 +989,9 @@ impl Backend for LinuxBackend {
             Duration::from_secs(5),
         );
         matches!(result,Ok((true,ref body)) if body==b"204")
+    }
+    fn remote_probe_enabled(&self) -> bool {
+        self.remote_probe_enabled
     }
     fn grant(&mut self) -> Result<(), Stage> {
         self.nft(&backend::refresh(self.owner.uid))
