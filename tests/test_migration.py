@@ -261,6 +261,13 @@ class MigrationTests(unittest.TestCase):
 
 
 class ErrorMessageTests(unittest.TestCase):
+    def test_legacy_stop_accepts_exact_bash_wrapper(self):
+        path='/usr/local/lib/mega-vpn/teardown-netns.sh'
+        self.assertTrue(m.valid_legacy_stop('{ path=/usr/bin/bash ; argv[]=/usr/bin/bash '+path+' ; ignore_errors=no ; }'))
+        self.assertTrue(m.valid_legacy_stop('{ path='+path+' ; argv[]='+path+' ; }'))
+        for args in ['/usr/bin/bash -c '+path, '/usr/bin/bash '+path+' --delete', '/usr/bin/bash '+path+' extra']:
+            self.assertFalse(m.valid_legacy_stop('{ path=/usr/bin/bash ; argv[]='+args+' ; }'))
+
     def test_profile_setup_failure_does_not_claim_a_backup_or_rollback(self):
         stream=io.StringIO()
         with contextlib.redirect_stderr(stream):

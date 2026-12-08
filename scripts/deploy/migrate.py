@@ -9,6 +9,7 @@ from pathlib import Path
 import pwd
 import re
 import shutil
+import shlex
 import signal
 import stat
 import subprocess
@@ -30,6 +31,16 @@ class Failure(Exception):
 def need(condition, message):
     if not condition:
         raise Failure(message)
+
+
+def valid_legacy_stop(stop):
+    expected = '/usr/local/lib/mega-vpn/teardown-netns.sh'
+    paths = re.findall(r'\bpath=([^ ;]+)', stop)
+    argv = re.findall(r'argv\[\]=([^;]+)', stop)
+    if stop.count('{') != 1 or len(paths)!=1 or len(argv)!=1: return False
+    try: args = shlex.split(argv[0])
+    except ValueError: return False
+    return (paths[0]==expected and args==[expected]) or (paths[0] in {'/usr/bin/bash','/bin/bash'} and args==[paths[0],expected])
 
 
 def durable(path, data, mode=0o600):
@@ -288,9 +299,7 @@ class Migration:
              and '/usr/local/lib/mega-vpn/teardown-netns.sh' in net['ExecStop'] and '--delete' not in net['ExecStop'],
              'Старая network-служба не соответствует проверенному Mega VPN.')
         stop = net['ExecStop']
-        expected = '/usr/local/lib/mega-vpn/teardown-netns.sh'
-        need(stop.count('{') == 1 and re.findall(r'\bpath=([^ ;]+)',stop)==[expected]
-             and [v.strip() for v in re.findall(r'argv\[\]=([^;]+)',stop)]==[expected], 'ExecStop должен содержать только проверенный teardown без аргументов.')
+        need(valid_legacy_stop(stop), 'ExecStop должен вызывать только проверенный teardown напрямую или через bash без дополнительных аргументов.')
         for unit,p in states.items():
             if p['LoadState']=='loaded':
                 need(not p['ExecStopPost'] and (unit=='sing-vpn.service' or not p['ExecStop']), 'Непроверенные Stop/Post команды старой службы.')

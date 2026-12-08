@@ -94,3 +94,5 @@ I11 выполнено координатором: проверены после
 | D01.6 Gitflow-интеграция | D01.5, checks | Feature commits и merge --no-ff в develop; main без незавершённого MVP | Выполнено: feature/offline-profiles слита в develop через merge --no-ff, проверки пройдены |
 
 Исправлен installer profile input: чистый JSON при stdout PIPE, prompt на TTY, echo off до ввода;5 PTY и19 migration tests пройдены.
+
+Исправлен preflight для bash-wrapper legacy teardown;20 тестов пройдены, установленный ExecStop принят без выполнения.
