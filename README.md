@@ -87,6 +87,16 @@ systemctl --user enable --now snow-client-session.service
 
 До выбора профиля импортируйте и выберите его через TUI/CLI; watcher сам не открывает интерактивное окно настройки. TUI можно закрыть: демон продолжает мониторинг и восстановление. Disconnect подавляет автоматические попытки до ручного connect или нового login. Закрывающиеся и служебные logind-сессии не продлевают VPN; linger не заменяет login. Проверка polling, параметры задержек ещё не измерены.
 
+Временное отключение активных HTTPS-проверок по запросу владельца:
+
+```sh
+/home/noukey/Documents/snow-client/scripts/set-probe.sh off
+# Включить обратно:
+/home/noukey/Documents/snow-client/scripts/set-probe.sh on
+```
+
+Запускайте от владельца в обычном host-терминале **вне run-vpn**: у приложений внутри VPN установлен NoNewPrivileges, поэтому sudo из них не работает. Скрипт обновляет обе копии binary, задаёт root systemd override `SNOW_CLIENT_DISABLE_PROBE=1` (on задаёт 0), перезапускает daemon и подключает выбранный профиль. В режиме off остаются контроль namespace, active engine, login и lease; HTTPS-запросов нет, доступность удалённого VPN-сервера не проверяется, отказ удалённого сервера сам по себе не отзовёт direct/DNS-допуск. `last_health_unix=null` и сообщение TUI явно показывают отсутствие подтверждённой удалённой проверки. Это временный режим; постоянный HTTP-клиент с reuse пока не реализован.
+
 Разделение трафика использует шесть существующих `/var/lib/mega-vpn-rules/{block,proxy,direct}-{domain,ip}.srs` из старого клиента. Списки geosite/geoip уже включены в эти файлы; ключи и рабочий JSON для переноса не читаются. Сначала применяются доменные block → proxy → direct, затем resolve и IP block → proxy → direct, остаток идёт через proxy. DNS-политика повторяет legacy: block отвергается, proxy использует DoH через VPN, direct — прямой DoH. Поддержка DNS относится к обычному DNS внутри app namespace, не к собственному DoH приложения.
 
 ```sh

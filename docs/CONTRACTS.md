@@ -1,5 +1,8 @@
 # Статус контрактов
 
+
+Временное исключение по прямому запросу владельца: root systemd env `SNOW_CLIENT_DISABLE_PROBE=1` отключает активный HTTPS probe. Backend продолжает проверять namespace/active engine; lease и login работают, но потеря удалённого сервера сама не отзывает допуск. `last_health_unix=null` даже в Ready, TUI явно сообщает отсутствие удалённой проверки. [Управление off/on](../README.md). Режим по умолчанию остаётся с HTTPS probe; постоянный клиент с reuse отложен.
+
 ## Уточнение D03 после VM
 
 Код D02 исправлен по фактическим VM-отказам: DNS source FD клонируется open_tree до unshare и присоединяется move_mount после private propagation; Linux≥5.2, pathname fallback отсутствует. Все внутренние ip queries/address/link/route используют setns по проверенному FD и обычный ip; ip -n и ip netns exec не вызываются из production. Pending creation проверяет интерфейсы по уже валидированному handle. [Результаты](architecture/testing/daemon-vm-results.md), [ревью/обработка](architecture/reviews/iteration-04-response.md).

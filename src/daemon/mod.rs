@@ -148,6 +148,9 @@ pub trait Backend {
     fn prepare(&mut self, profile: &Profile) -> Result<(), Stage>;
     fn close(&mut self) -> Result<(), Stage>;
     fn probe(&mut self) -> bool;
+    fn remote_probe_enabled(&self) -> bool {
+        true
+    }
     fn grant(&mut self) -> Result<(), Stage>;
     fn publish(&mut self, status: &Status) -> Result<(), Stage>;
     fn launch(
@@ -222,7 +225,7 @@ impl<B: Backend> Controller<B> {
         self.backend.grant()?;
         self.status.phase = Phase::Ready;
         self.status.last_error = None;
-        self.status.last_health_unix = Some(now());
+        self.status.last_health_unix = self.backend.remote_probe_enabled().then(now);
         self.publish()?;
         self.last_success = Some(Instant::now());
         self.failures = 0;
@@ -335,7 +338,8 @@ impl<B: Backend> Controller<B> {
                         self.failed(stage);
                     } else {
                         self.last_success = Some(Instant::now());
-                        self.status.last_health_unix = Some(now());
+                        self.status.last_health_unix =
+                            self.backend.remote_probe_enabled().then(now);
                         if self.publish().is_err() {
                             self.failed(Stage::Publish);
                         }
@@ -674,6 +678,7 @@ mod tests {
         logged_in: bool,
         sessions: Option<Result<Vec<String>, Stage>>,
         probe_results: VecDeque<bool>,
+        skip_remote_probe: bool,
         fail_prepare: usize,
         fail_close: bool,
         fail_grant: bool,
@@ -714,6 +719,9 @@ mod tests {
         fn probe(&mut self) -> bool {
             self.events.push("probe");
             self.probe_results.pop_front().unwrap_or(true)
+        }
+        fn remote_probe_enabled(&self) -> bool {
+            !self.skip_remote_probe
         }
         fn grant(&mut self) -> Result<(), Stage> {
             self.events.push("grant");
@@ -757,6 +765,20 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             vec![],
         )
+    }
+
+    #[test]
+    fn disabled_remote_probe_does_not_claim_verified_remote_health() {
+        let mut c = controller();
+        c.backend.skip_remote_probe = true;
+        c.connect(profile()).unwrap();
+        assert_eq!(c.status.phase, Phase::Ready);
+        assert!(c.status.last_health_unix.is_none());
+        assert!(c.last_success.is_some());
+        c.next_check = Instant::now();
+        c.tick();
+        assert_eq!(c.status.phase, Phase::Ready);
+        assert!(c.status.last_health_unix.is_none());
     }
 
     #[test]

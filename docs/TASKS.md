@@ -1,6 +1,13 @@
 # Задачи и зависимости
 
 
+## Срочное временное отключение probe
+
+- Готовы root env flag SNOW_CLIENT_DISABLE_PROBE, [off/on script](../scripts/set-probe.sh), честный null remote health и предупреждение TUI.
+- Offline unit, Clippy и release build пройдены. Применение ждёт команды владельца из host-терминала: текущая сессия ограничена NoNewPrivileges.
+- Постоянная проба с reuse отложена по указанию владельца; увеличивать пул как окончательное решение не принято.
+
+
 ## Исправление обновления split
 
 - Готов [скрипт обновления](../scripts/update-new.sh): обе binary-копии, компиляция portable policy при пустом SRS-каталоге, split/connect.
