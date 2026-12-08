@@ -147,7 +147,7 @@ class System:
     def run(self, args, required=True, timeout=120, env=None):
         safe_env = {'PATH': '/usr/bin:/bin', 'LANG': 'C', **(env or {})}
         try:
-            with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=safe_env, start_new_session=True) as child:
+            with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=safe_env, start_new_session=True) as child:
                 try:
                     stdout, stderr = child.communicate(timeout=timeout)
                 except BaseException:
