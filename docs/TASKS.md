@@ -96,3 +96,5 @@ I11 выполнено координатором: проверены после
 Исправлен installer profile input: чистый JSON при stdout PIPE, prompt на TTY, echo off до ввода;5 PTY и19 migration tests пройдены.
 
 Исправлен preflight для bash-wrapper legacy teardown;20 тестов пройдены, установленный ExecStop принят без выполнения.
+
+Исправление admin stdin: DEVNULL для команд в новой сессии,21 тест пройден.

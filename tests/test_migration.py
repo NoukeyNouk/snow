@@ -5,8 +5,10 @@ import importlib.util
 import io
 import json
 import os
+import pty
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -261,6 +263,15 @@ class MigrationTests(unittest.TestCase):
 
 
 class ErrorMessageTests(unittest.TestCase):
+    def test_administrative_command_has_no_interactive_stdin(self):
+        master,slave=pty.openpty();saved=os.dup(0)
+        try:
+            os.dup2(slave,0)
+            result=m.System().run([sys.executable,'-c','import sys; tty=sys.stdin.isatty(); print(tty); print(-1 if tty else len(sys.stdin.read()))'])
+        finally:
+            os.dup2(saved,0);os.close(saved);os.close(master);os.close(slave)
+        self.assertEqual(result.stdout,b'False\n0\n')
+
     def test_legacy_stop_accepts_exact_bash_wrapper(self):
         path='/usr/local/lib/mega-vpn/teardown-netns.sh'
         self.assertTrue(m.valid_legacy_stop('{ path=/usr/bin/bash ; argv[]=/usr/bin/bash '+path+' ; ignore_errors=no ; }'))
