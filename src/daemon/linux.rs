@@ -1,6 +1,7 @@
 //! Fixed Linux operations; nothing here is executed by ordinary offline tests.
 use super::{
-    Backend, CONTROL_DIR, Controller, Phase, ProfileRef, Stage, Status, read_status, serve_stream,
+    Backend, CONTROL_DIR, Controller, Foreground, Phase, ProfileRef, Stage, Status, launch_io,
+    read_status, serve_stream,
 };
 use crate::{backend, error::Error, model::Profile, store::Store};
 use serde::{Deserialize, Serialize};
@@ -9,11 +10,11 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::{
-        fd::AsRawFd,
+        fd::{AsRawFd, OwnedFd},
         unix::{
             fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixListener,
-            process::CommandExt,
+            process::{CommandExt, ExitStatusExt},
         },
     },
     path::{Path, PathBuf},
@@ -362,12 +363,42 @@ fn read_private<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Error>
     serde_json::from_slice(&data).map_err(|_| Error::UnsafeStorage)
 }
 
+struct App {
+    child: Child,
+    completion: Option<OwnedFd>,
+}
+
+impl App {
+    fn new(child: Child, completion: Option<OwnedFd>) -> Self {
+        let completion = completion.filter(|fd| launch_io::report_pid(fd, child.id()).is_ok());
+        Self { child, completion }
+    }
+
+    fn running(&mut self) -> bool {
+        match self.child.try_wait() {
+            Ok(None) => true,
+            Ok(Some(status)) => {
+                if let Some(fd) = &self.completion {
+                    let code = status
+                        .code()
+                        .or_else(|| status.signal().map(|signal| 128 + signal));
+                    if let Some(code) = code {
+                        launch_io::report_exit(fd, code as u8);
+                    }
+                }
+                false
+            }
+            Err(_) => false,
+        }
+    }
+}
+
 pub struct LinuxBackend {
     owner: Account,
     namespace: String,
     root: PathBuf,
     private: PathBuf,
-    apps: Vec<Child>,
+    apps: Vec<App>,
     launching: Option<thread::JoinHandle<()>>,
     last_logged: Option<(Phase, Option<Stage>)>,
     remote_probe_enabled: bool,
@@ -808,8 +839,7 @@ impl Backend for LinuxBackend {
         if self.launching.as_ref().is_some_and(|w| w.is_finished()) {
             let _ = self.launching.take().unwrap().join();
         }
-        self.apps
-            .retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+        self.apps.retain_mut(App::running);
     }
     fn namespace(&self) -> Option<String> {
         Some(self.ns())
@@ -1017,6 +1047,7 @@ impl Backend for LinuxBackend {
         argv: &[String],
         cwd: &str,
         environment: &[(String, String)],
+        foreground: Option<Foreground>,
     ) -> Result<u32, Stage> {
         validate_launch(argv, cwd, environment).map_err(|_| Stage::Launch)?;
         if !self.namespace_owned()? {
@@ -1041,9 +1072,15 @@ impl Backend for LinuxBackend {
         for (key, value) in environment {
             cmd.env(key, value);
         }
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        let ([input, output, error], completion) = match foreground {
+            Some(io) => {
+                let (stdio, completion) = io.into_stdio();
+                (stdio, Some(completion))
+            }
+            None => ([Stdio::null(), Stdio::null(), Stdio::null()], None),
+        };
+        let attached = completion.is_some();
+        cmd.stdin(input).stdout(output).stderr(error);
         // SAFETY: closure only uses precomputed buffers and libc syscalls after
         // fork. Namespace/mount changes are child-local; UID drops before chdir/exec.
         unsafe {
@@ -1090,6 +1127,9 @@ impl Backend for LinuxBackend {
                 if libc::syscall(libc::SYS_capset, &header, caps.as_ptr()) != 0 {
                     return Err(fail());
                 }
+                if attached {
+                    launch_io::validate_stdio()?;
+                }
                 if libc::chdir(cwd.as_ptr()) != 0 {
                     return Err(fail());
                 }
@@ -1101,7 +1141,7 @@ impl Backend for LinuxBackend {
         }
         let child = spawn_bounded(cmd, &mut self.launching, Duration::from_secs(2))?;
         let pid = child.id();
-        self.apps.push(child);
+        self.apps.push(App::new(child, completion));
 
         Ok(pid)
     }
@@ -1157,6 +1197,7 @@ pub fn validate_launch(
             "LANG",
             "LC_ALL",
             "PATH",
+            "TERM",
         ]
         .contains(&key.as_str())
             || value.len() > 4096
@@ -1270,6 +1311,73 @@ pub fn cleanup(uid: u32) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foreground_attaches_stdio_and_reports_exit_or_signal() {
+        use std::os::unix::net::UnixStream;
+
+        for interrupt in [false, true] {
+            let (input, mut writer) = std::io::pipe().unwrap();
+            let (mut output, stdout) = std::io::pipe().unwrap();
+            let (mut errors, stderr) = std::io::pipe().unwrap();
+            let (completion, app_side) = UnixStream::pair().unwrap();
+            let foreground = Foreground::from_fds(vec![
+                input.into(),
+                stdout.into(),
+                stderr.into(),
+                app_side.into(),
+            ])
+            .unwrap();
+            let ([stdin, stdout, stderr], app_side) = foreground.into_stdio();
+            let mut app_command = Command::new("/bin/sh");
+            app_command
+                .args([
+                    "-c",
+                    "IFS= read -r line; printf '%s' \"$line\"; printf error >&2; if [ \"$1\" = wait ]; then read -r line; fi; exit 23",
+                    "sh",
+                    if interrupt { "wait" } else { "exit" },
+                ])
+                .stdin(stdin)
+                .stdout(stdout)
+                .stderr(stderr);
+            unsafe { app_command.pre_exec(launch_io::validate_stdio) };
+            let mut app = App::new(app_command.spawn().unwrap(), Some(app_side));
+            drop(app_command);
+            assert!(app.running());
+            writer.write_all(b"terminal input\n").unwrap();
+            let mut text = [0_u8; 14];
+            output.read_exact(&mut text).unwrap();
+            assert_eq!(&text, b"terminal input");
+            let mut text = [0_u8; 5];
+            errors.read_exact(&mut text).unwrap();
+            assert_eq!(&text, b"error");
+
+            let signals = signal_hook::iterator::Signals::new([libc::SIGUSR2]).unwrap();
+            let waiter = thread::spawn(move || launch_io::wait(completion, signals).unwrap());
+            if interrupt {
+                // The installed handler queues this signal even if the waiter
+                // has yet to receive the pidfd.
+                assert_eq!(unsafe { libc::raise(libc::SIGUSR2) }, 0);
+            } else {
+                drop(writer);
+            }
+            let started = Instant::now();
+            while app.running() {
+                if started.elapsed() >= Duration::from_secs(2) {
+                    let _ = app.child.kill();
+                    panic!("foreground app did not exit");
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            let expected = if interrupt {
+                (128 + libc::SIGUSR2) as u8
+            } else {
+                23
+            };
+            assert_eq!(waiter.join().unwrap(), expected);
+        }
+    }
+
     #[test]
     fn namespace_fd_requires_the_network_namespace_type() {
         assert_eq!(

@@ -1,6 +1,8 @@
 //! Versioned local control plane; credentials are accepted only from the owner.
+mod launch_io;
 pub mod linux;
 use crate::{backend, error::Error, model::Profile};
+pub use launch_io::Foreground;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -114,6 +116,8 @@ pub enum Request {
         argv: Vec<String>,
         cwd: String,
         environment: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        foreground: bool,
     },
 }
 #[derive(Serialize, Deserialize)]
@@ -158,6 +162,7 @@ pub trait Backend {
         argv: &[String],
         cwd: &str,
         environment: &[(String, String)],
+        foreground: Option<Foreground>,
     ) -> Result<u32, Stage>;
 }
 
@@ -383,6 +388,10 @@ impl<B: Backend> Controller<B> {
         true
     }
     pub fn handle(&mut self, request: Request) -> Reply {
+        self.handle_with_io(request, None)
+    }
+
+    fn handle_with_io(&mut self, request: Request, io: Option<Foreground>) -> Reply {
         if self.status.phase == Phase::Ready
             && self
                 .last_success
@@ -421,8 +430,11 @@ impl<B: Backend> Controller<B> {
                 argv,
                 cwd,
                 environment,
+                foreground,
             } => {
-                if self.stop.load(Ordering::Relaxed)
+                if foreground != io.is_some() {
+                    Err(Error::Protocol)
+                } else if self.stop.load(Ordering::Relaxed)
                     || !self.backend.owner_present()
                     || self.status.phase != Phase::Ready
                     || self.last_success.is_none_or(|last| {
@@ -432,7 +444,7 @@ impl<B: Backend> Controller<B> {
                     Err(Error::Backend)
                 } else {
                     self.backend
-                        .launch(&argv, &cwd, &environment)
+                        .launch(&argv, &cwd, &environment, io)
                         .map(|p| pid = Some(p))
                         .map_err(|_| Error::Backend)
                 }
@@ -473,11 +485,16 @@ pub fn peer_uid(stream: &UnixStream) -> Result<u32, Error> {
     Ok(unsafe { cred.assume_init() }.uid)
 }
 fn receive_for<T: serde::de::DeserializeOwned>(
-    mut stream: &UnixStream,
+    stream: &UnixStream,
     timeout: Duration,
 ) -> Result<T, Error> {
-    let deadline = Instant::now() + timeout;
-    let mut bytes = Vec::new();
+    receive_until(stream, Instant::now() + timeout, Vec::new())
+}
+fn receive_until<T: serde::de::DeserializeOwned>(
+    mut stream: &UnixStream,
+    deadline: Instant,
+    mut bytes: Vec<u8>,
+) -> Result<T, Error> {
     loop {
         let remaining = deadline
             .checked_duration_since(Instant::now())
@@ -506,7 +523,14 @@ fn receive_for<T: serde::de::DeserializeOwned>(
 fn receive<T: serde::de::DeserializeOwned>(stream: &UnixStream) -> Result<T, Error> {
     receive_for(stream, Duration::from_secs(2))
 }
-fn send<T: Serialize>(mut stream: &UnixStream, value: &T) -> Result<(), Error> {
+fn send<T: Serialize>(stream: &UnixStream, value: &T) -> Result<(), Error> {
+    send_with_fds(stream, value, &[])
+}
+fn send_with_fds<T: Serialize>(
+    mut stream: &UnixStream,
+    value: &T,
+    fds: &[std::os::fd::RawFd],
+) -> Result<(), Error> {
     let mut bytes = serde_json::to_vec(value).map_err(|_| Error::Protocol)?;
     bytes.push(b'\n');
     if bytes.len() > MAX_FRAME {
@@ -514,6 +538,10 @@ fn send<T: Serialize>(mut stream: &UnixStream, value: &T) -> Result<(), Error> {
     }
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut offset = 0;
+    if !fds.is_empty() {
+        launch_io::send_fds(stream.as_raw_fd(), bytes[0], fds).map_err(|_| Error::Protocol)?;
+        offset = 1;
+    }
     while offset < bytes.len() {
         let remaining = deadline
             .checked_duration_since(Instant::now())
@@ -539,21 +567,34 @@ pub fn serve_stream<B: Backend>(
     if peer_uid(&stream)? != owner {
         return Err(Error::PermissionDenied);
     }
+    let deadline = Instant::now() + Duration::from_secs(2);
     stream
         .set_read_timeout(Some(Duration::from_secs(2)))
         .map_err(|_| Error::Protocol)?;
     stream
         .set_write_timeout(Some(Duration::from_secs(2)))
         .map_err(|_| Error::Protocol)?;
-    let reply = match receive_for::<Frame>(&stream, Duration::from_secs(2)) {
-        Ok(frame) if frame.version == 1 => controller.handle(frame.request),
-        _ => Reply {
-            version: 1,
-            status: controller.status.clone(),
-            error: Some(Error::Protocol),
-            launched_pid: None,
-        },
-    };
+    let request = (|| {
+        let (first, fds) = launch_io::receive_fds(&stream).map_err(|_| Error::Protocol)?;
+        let frame: Frame = receive_until(&stream, deadline, vec![first])?;
+        if frame.version != 1 {
+            return Err(Error::Protocol);
+        }
+        let io = match &frame.request {
+            Request::Launch {
+                foreground: true, ..
+            } => Some(Foreground::from_fds(fds)?),
+            _ if fds.is_empty() => None,
+            _ => return Err(Error::Protocol),
+        };
+        Ok(controller.handle_with_io(frame.request, io))
+    })();
+    let reply = request.unwrap_or_else(|error| Reply {
+        version: 1,
+        status: controller.status.clone(),
+        error: Some(error),
+        launched_pid: None,
+    });
     send(&stream, &reply)
 }
 
@@ -572,6 +613,27 @@ impl Default for Client {
 }
 impl Client {
     pub fn request(&self, request: Request) -> Result<Reply, Error> {
+        self.request_with_fds(request, &[])
+    }
+
+    pub fn foreground(&self, request: Request) -> Result<u8, Error> {
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+        let signals = signal_hook::iterator::Signals::new([SIGINT, SIGQUIT, SIGTERM, SIGHUP])
+            .map_err(|_| Error::Backend)?;
+        let (completion, server) = UnixStream::pair().map_err(|_| Error::Backend)?;
+        let reply = self.request_with_fds(request, &[0, 1, 2, server.as_raw_fd()])?;
+        drop(server);
+        if let Some(error) = reply.error {
+            return Err(error);
+        }
+        launch_io::wait(completion, signals)
+    }
+
+    fn request_with_fds(
+        &self,
+        request: Request,
+        fds: &[std::os::fd::RawFd],
+    ) -> Result<Reply, Error> {
         let mutating = !matches!(request, Request::Status);
         if !self.root.is_absolute() {
             return Err(Error::UnsafeStorage);
@@ -587,12 +649,13 @@ impl Client {
         stream
             .set_write_timeout(Some(Duration::from_secs(3)))
             .map_err(|_| Error::Protocol)?;
-        send(
+        send_with_fds(
             &stream,
             &Frame {
                 version: 1,
                 request,
             },
+            fds,
         )?;
         let reply: Reply = receive_for(&stream, Duration::from_secs(90)).map_err(|e| {
             if mutating {
@@ -685,6 +748,7 @@ mod tests {
         fail_publish: bool,
         events: Vec<&'static str>,
         published: Vec<Status>,
+        foreground: Option<Foreground>,
     }
     impl Backend for Fake {
         fn owner_present(&mut self) -> bool {
@@ -740,8 +804,15 @@ mod tests {
                 Ok(())
             }
         }
-        fn launch(&mut self, _: &[String], _: &str, _: &[(String, String)]) -> Result<u32, Stage> {
+        fn launch(
+            &mut self,
+            _: &[String],
+            _: &str,
+            _: &[(String, String)],
+            foreground: Option<Foreground>,
+        ) -> Result<u32, Stage> {
             self.events.push("launch");
+            self.foreground = foreground;
             Ok(42)
         }
     }
@@ -851,7 +922,8 @@ mod tests {
             c.handle(Request::Launch {
                 argv: vec!["true".into()],
                 cwd: "/".into(),
-                environment: vec![]
+                environment: vec![],
+                foreground: false,
             })
             .error
             .is_some()
@@ -907,7 +979,8 @@ mod tests {
             c.handle(Request::Launch {
                 argv: vec!["true".into()],
                 cwd: "/".into(),
-                environment: vec![]
+                environment: vec![],
+                foreground: false,
             })
             .error
             .is_some()
@@ -1020,6 +1093,59 @@ mod tests {
         drop(b);
         writer.join().unwrap();
     }
+    #[test]
+    fn unavailable_daemon_errors_for_status_and_disconnect() {
+        let root = std::env::temp_dir().join(format!("snow-offline-{}", Uuid::new_v4()));
+        let client = Client {
+            root,
+            expected_uid: 0,
+        };
+        for request in [Request::Status, Request::Disconnect] {
+            assert!(matches!(
+                client.request(request),
+                Err(Error::DaemonUnavailable)
+            ));
+        }
+    }
+
+    #[test]
+    fn foreground_request_requires_descriptors_and_ready() {
+        let mut c = controller();
+        let request = || Frame {
+            version: 1,
+            request: Request::Launch {
+                argv: vec!["true".into()],
+                cwd: "/".into(),
+                environment: vec![],
+                foreground: true,
+            },
+        };
+        let round_trip = |c: &mut Controller<Fake>, fds: &[_]| {
+            let (client, server) = UnixStream::pair().unwrap();
+            send_with_fds(&client, &request(), fds).unwrap();
+            serve_stream(server, unsafe { libc::geteuid() }, c).unwrap();
+            receive::<Reply>(&client).unwrap()
+        };
+        let null = fs::File::options()
+            .read(true)
+            .write(true)
+            .open("/dev/null")
+            .unwrap();
+        let (_client, server) = UnixStream::pair().unwrap();
+        let fds = [
+            null.as_raw_fd(),
+            null.as_raw_fd(),
+            null.as_raw_fd(),
+            server.as_raw_fd(),
+        ];
+        assert_eq!(round_trip(&mut c, &fds).error, Some(Error::Backend));
+        c.connect(profile()).unwrap();
+        assert_eq!(round_trip(&mut c, &[]).error, Some(Error::Protocol));
+        assert!(c.backend.foreground.is_none());
+        assert_eq!(round_trip(&mut c, &fds).launched_pid, Some(42));
+        assert!(c.backend.foreground.is_some());
+    }
+
     #[test]
     fn authenticated_status_protects_active_uuid_until_confirmed_stop() {
         use std::os::unix::net::UnixListener;
