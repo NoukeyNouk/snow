@@ -28,6 +28,7 @@ snow-client [--data-dir PATH] connect [ID [REVISION]]
 snow-client [--data-dir PATH] split on|off|status
 snow-client disconnect
 snow-client launch -- PROGRAM [ARG...]
+snow-client launch -f|--foreground -- PROGRAM [ARG...]
 snow-client install --owner-uid UID  (только администратор)
 snow-client daemon --owner-uid UID  (служба systemd)
 snow-client watch-session            (пользовательская служба)
@@ -35,12 +36,13 @@ snow-client watch-session            (пользовательская служ�
 URI вводится скрыто в терминале либо читается из stdin. Не передавайте ключ в argv.
 REVISION берётся из списка профилей и защищает изменения от устаревшей команды.
 Выбор сохраняет профиль для автоподключения; connect подключает сейчас.
-launch отсоединён: stdin/stdout/stderr приложения направлены в /dev/null.
+По умолчанию launch работает в фоне. -f и --foreground передают ввод и вывод и ждут завершения.
 ";
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
+    let mut exit_code = ExitCode::SUCCESS;
+    match run(&mut exit_code) {
+        Ok(()) => exit_code,
         Err(e) => {
             eprintln!("{}: {}", e.code(), e);
             ExitCode::from(1)
@@ -48,7 +50,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), Error> {
+fn run(exit_code: &mut ExitCode) -> Result<(), Error> {
     let mut args: Vec<String> = env::args_os()
         .skip(1)
         .map(|s| s.into_string().map_err(|_| Error::InvalidInput))
@@ -82,8 +84,14 @@ fn run() -> Result<(), Error> {
         ["install", "--owner-uid", uid] => return snow_client::install::install(parse_uid(uid)?),
         ["watch-session"] => return watch_session(custom),
         ["disconnect"] => return show_reply(Client::default().request(Request::Disconnect)?),
+        ["launch", "-f" | "--foreground", "--", argv @ ..]
+        | ["launch", "--", "-f" | "--foreground", argv @ ..] => {
+            // The installed run-vpn wrapper inserts "--" before its arguments.
+            *exit_code = ExitCode::from(Client::default().foreground(launch_request(argv, true)?)?);
+            return Ok(());
+        }
         ["launch", "--", argv @ ..] if !argv.is_empty() => {
-            let request = launch_request(argv)?;
+            let request = launch_request(argv, false)?;
             return show_reply(Client::default().request(request)?);
         }
         ["launch"] => return Err(Error::InvalidInput),
@@ -343,12 +351,15 @@ fn show_status(store: &Store) -> Result<(), Error> {
         &serde_json::json!({"network":status.phase,"selected_profile":selected,"daemon":status}),
     )
 }
-fn launch_request(argv: &[&str]) -> Result<Request, Error> {
+fn launch_request(argv: &[&str], foreground: bool) -> Result<Request, Error> {
+    if argv.is_empty() {
+        return Err(Error::InvalidInput);
+    }
     // The peer is the unprivileged owner; root invocations are explicitly refused.
     if unsafe { libc::geteuid() } == 0 {
         return Err(Error::PermissionDenied);
     }
-    let environment: Vec<(String, String)> = [
+    let mut environment: Vec<(String, String)> = [
         "DISPLAY",
         "WAYLAND_DISPLAY",
         "XAUTHORITY",
@@ -362,6 +373,9 @@ fn launch_request(argv: &[&str]) -> Result<Request, Error> {
     .iter()
     .filter_map(|key| env::var(key).ok().map(|value| ((*key).to_owned(), value)))
     .collect();
+    if foreground && let Ok(term) = env::var("TERM") {
+        environment.push(("TERM".to_owned(), term));
+    }
     let cwd = env::current_dir()
         .map_err(|_| Error::InvalidInput)?
         .into_os_string()
@@ -373,6 +387,7 @@ fn launch_request(argv: &[&str]) -> Result<Request, Error> {
         argv,
         cwd,
         environment,
+        foreground,
     })
 }
 fn watch_session(custom: Option<PathBuf>) -> Result<(), Error> {

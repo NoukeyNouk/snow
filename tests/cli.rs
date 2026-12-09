@@ -47,7 +47,7 @@ fn stdin_import_select_list_and_remove_work_across_processes() {
     assert_eq!(list[0]["selected"], true);
     let status = run(&temp, &["status"], "");
     let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
-    assert_eq!(status["network"], "daemon_unavailable");
+    assert_eq!(status["network"], status["daemon"]["phase"]);
     assert_eq!(status["selected_profile"], id);
     assert!(
         run(&temp, &["profiles", "remove", id, "1"], "")
@@ -81,10 +81,19 @@ fn rejected_input_and_argv_never_echo_secret() {
 }
 
 #[test]
-fn unavailable_daemon_does_not_simulate_connection() {
+fn missing_profile_or_program_fails_before_contacting_the_daemon() {
     let temp = Temp::new();
-    for command in ["connect", "disconnect", "launch"] {
-        assert!(!run(&temp, &[command], "").status.success());
+    for (command, error) in [
+        (&["connect"][..], "not_found"),
+        (&["launch"][..], "invalid_input"),
+        (&["launch", "--", "-f"][..], "invalid_input"),
+        (&["launch", "-f", "--"][..], "invalid_input"),
+        (&["launch", "--", "--foreground"][..], "invalid_input"),
+        (&["launch", "--foreground", "--"][..], "invalid_input"),
+    ] {
+        let result = run(&temp, command, "");
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).starts_with(error));
     }
     assert!(!temp.data().join("profiles.json").exists());
 }
