@@ -1,0 +1,33 @@
+pkgname=snow-client
+_cargo_version=$(awk -F '"' '/^version = "/ { print $2; exit }' ../../Cargo.toml)
+# Arch sorts 0.1.0dev before 0.1.0, as Cargo does with 0.1.0-dev.
+pkgver=${_cargo_version/-/}
+pkgver=${pkgver//-/.}
+pkgrel=1
+pkgdesc='Per-application VPN client with a terminal interface'
+arch=('x86_64')
+url='https://github.com/NoukeyNouk/snow'
+depends=('glibc' 'libgcc' 'sing-box>=1.14.8' 'iproute2' 'nftables' 'curl' 'systemd' 'procps-ng' 'shadow')
+makedepends=('rust')
+options=('!debug')
+
+build() {
+    cargo build --locked --release --manifest-path "$startdir/../../Cargo.toml" \
+        --target-dir "$srcdir/cargo-target"
+}
+
+package() {
+    local units="$startdir/../systemd"
+    local system="$pkgdir/usr/lib/systemd/system"
+    local user="$pkgdir/usr/lib/systemd/user"
+
+    install -Dm755 "$srcdir/cargo-target/release/snow-client" "$pkgdir/usr/bin/snow-client"
+    install -dm755 "$system" "$user"
+    install -m644 "$units/snow-client-engine@.service" "$system/"
+    sed 's@/usr/local/lib/snow-client/snow-client@/usr/bin/snow-client@g' \
+        "$units/snow-clientd.service" > "$system/snow-clientd.service"
+    sed -e 's@/usr/local/lib/snow-client/snow-client@/usr/bin/snow-client@g' \
+        -e 's/@OWNER_UID@/%i/g' "$units/snow-client-session.service.in" \
+        > "$user/snow-client-session@.service"
+    chmod 644 "$system/snow-clientd.service" "$user/snow-client-session@.service"
+}
