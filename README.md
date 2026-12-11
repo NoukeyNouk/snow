@@ -182,4 +182,4 @@ python3 tests/test_tui.py
 
 ## Разработка
 
-Gitflow: `main` — выпуски/исходная база, `develop` — интеграция, `feature/*` — вертикальные задачи. Remote не настроен. [Текущее состояние](docs/PROGRESS.md), [контракты](docs/CONTRACTS.md), [архитектура](docs/ARCHITECTURE.md).
+Gitflow: `main` — выпуски/исходная база, `develop` — интеграция, `feature/*` — вертикальные задачи. [Текущее состояние](docs/PROGRESS.md), [контракты](docs/CONTRACTS.md), [архитектура](docs/ARCHITECTURE.md).
