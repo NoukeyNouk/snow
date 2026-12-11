@@ -4,7 +4,7 @@
 
 ## Карта и доказательства
 
-- Рабочая область нового Rust-клиента: `/home/noukey/Documents/snow-client`. Созданы Cargo-проект, library/CLI/TUI, root daemon/Linux backend, systemd templates и тесты D01/D02. Локальный Git ведётся по Gitflow: main, develop, feature/*; remote не задан.
+- Рабочая область нового Rust-клиента: `/home/noukey/Documents/snow-client`. Созданы Cargo-проект, library/CLI/TUI, root daemon/Linux backend, systemd templates и тесты D01/D02. Ветки Gitflow: `main`, `develop` и `feature/*`.
 - Существующая реализация: `../Mega_vpn`, Git HEAD `611892933e59f6c3c6d0be004ce8ae62d8e4e8ec`. В рабочей копии также есть неотслеживаемые `prompt.md` и `scripts/switch-split.sh`; последний участвует в статическом аудите. HEAD поэтому не описывает весь исследованный снимок.
 - [OPEN_QUESTIONS_ANSWERS.md](OPEN_QUESTIONS_ANSWERS.md) — новый переданный владельцем набор ответов Q1–Q10, актуальное основание согласованных продуктовых решений. Его явные ответы учитываются как текущий источник; старые ссылки внутри не превращаются задним числом в независимое подтверждение. Файл сохранён без изменений.
 - [answers.md](../answers.md) — первоначальные сохранённые ответы владельца. «+» относится к прежним вопросам; исходные формулировки восстановлены только из старой сводки. Прямые текстовые ответы достовернее реконструкции.
