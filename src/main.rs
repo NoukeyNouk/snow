@@ -29,6 +29,7 @@ snow-client [--data-dir PATH] split on|off|status
 snow-client disconnect
 snow-client launch -- PROGRAM [ARG...]
 snow-client launch -f|--foreground -- PROGRAM [ARG...]
+snow-client setup --owner-uid UID    (запустить службу после установки пакета)
 snow-client install --owner-uid UID  (только администратор)
 snow-client daemon --owner-uid UID  (служба systemd)
 snow-client watch-session            (пользовательская служба)
@@ -80,6 +81,9 @@ fn run(exit_code: &mut ExitCode) -> Result<(), Error> {
         }
         ["daemon-cleanup", "--owner-uid", uid] => {
             return snow_client::daemon::linux::cleanup(parse_uid(uid)?);
+        }
+        ["setup", "--owner-uid", uid] => {
+            return snow_client::install::setup_package(parse_uid(uid)?);
         }
         ["install", "--owner-uid", uid] => return snow_client::install::install(parse_uid(uid)?),
         ["watch-session"] => return watch_session(custom),

@@ -5,7 +5,7 @@ use crate::{
 };
 use std::{
     fs::{self, File},
-    io::Read,
+    io::{ErrorKind, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
     process::{Command, Stdio},
@@ -103,39 +103,43 @@ pub(crate) fn engine_account() -> Result<Account, Error> {
 fn owner_matches(bytes: &[u8], uid: u32) -> bool {
     bytes == format!("SNOW_CLIENT_OWNER_UID={uid}\n").as_bytes()
 }
-pub fn install(uid: u32) -> Result<(), Error> {
+fn lock_installation(uid: u32) -> Result<File, Error> {
     // SAFETY: identity query only. Installation must be an explicit root command.
     if unsafe { libc::geteuid() } != 0 || uid == 0 {
         return Err(Error::PermissionDenied);
     }
     Account::by_uid(uid)?;
-    root_dir(Path::new("/etc/snow-client"))?;
+    let directory = Path::new("/etc/snow-client");
+    root_dir(directory)?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(directory)
+        .map_err(|_| Error::Storage)?;
+    lock.lock().map_err(|_| Error::Storage)?;
+    Ok(lock)
+}
+
+fn configure_owner(uid: u32) -> Result<(), Error> {
     let owner_path = Path::new("/etc/snow-client/owner.conf");
-    match fs::symlink_metadata(owner_path) {
+    let owner_configured = match fs::symlink_metadata(owner_path) {
         Ok(_) => {
             if !owner_matches(&private_bytes(owner_path)?, uid) {
+                eprintln!("Snow Client уже настроен для другого UID.");
                 return Err(Error::Conflict);
             }
+            true
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e) if e.kind() == ErrorKind::NotFound => {
             // Existing runtime state without installation identity needs explicit admin recovery.
             if Path::new("/run/snow-client/state").exists() {
                 return Err(Error::UnsafeStorage);
             }
+            false
         }
         Err(_) => return Err(Error::UnsafeStorage),
-    }
+    };
 
-    if Command::new("/usr/bin/systemctl")
-        .args(["is-active", "--quiet", "snow-clientd.service"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|_| Error::Storage)?
-        .success()
-    {
-        return Err(Error::Busy);
-    }
     for dependency in [
         "/usr/bin/sing-box",
         "/usr/bin/ip",
@@ -191,6 +195,70 @@ pub fn install(uid: u32) -> Result<(), Error> {
             0o600,
         )?;
     }
+    if !owner_configured {
+        atomic(
+            owner_path,
+            format!("SNOW_CLIENT_OWNER_UID={uid}\n").as_bytes(),
+            0o600,
+        )?;
+    }
+    Ok(())
+}
+
+fn systemctl(args: &[&str]) -> Result<(), Error> {
+    if !Command::new("/usr/bin/systemctl")
+        .args(args)
+        .status()
+        .map_err(|_| Error::Storage)?
+        .success()
+    {
+        return Err(Error::Backend);
+    }
+    Ok(())
+}
+
+pub fn setup_package(uid: u32) -> Result<(), Error> {
+    let _lock = lock_installation(uid)?;
+    systemctl(&["daemon-reload"])?;
+    for (unit, path) in [
+        (
+            "snow-clientd.service".to_owned(),
+            "/usr/lib/systemd/system/snow-clientd.service",
+        ),
+        (
+            format!("snow-client-engine@{uid}.service"),
+            "/usr/lib/systemd/system/snow-client-engine@.service",
+        ),
+    ] {
+        let loaded = Command::new("/usr/bin/systemctl")
+            .args(["show", "--property=FragmentPath", "--value", &unit])
+            .output()
+            .map_err(|_| Error::Backend)?;
+        if !loaded.status.success() || loaded.stdout.strip_suffix(b"\n") != Some(path.as_bytes()) {
+            eprintln!(
+                "Пакетная служба {unit} недоступна. Проверьте установку пакета и прежние unit-файлы Snow Client."
+            );
+            return Err(Error::Backend);
+        }
+    }
+    root_dir(Path::new("/etc/netns"))?;
+    configure_owner(uid)?;
+    systemctl(&["enable", "--now", "snow-clientd.service"])
+}
+
+pub fn install(uid: u32) -> Result<(), Error> {
+    let _lock = lock_installation(uid)?;
+    if Command::new("/usr/bin/systemctl")
+        .args(["is-active", "--quiet", "snow-clientd.service"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|_| Error::Storage)?
+        .success()
+    {
+        return Err(Error::Busy);
+    }
+    configure_owner(uid)?;
     for path in [
         "/usr/local/lib",
         "/usr/local/lib/snow-client",
@@ -219,11 +287,6 @@ pub fn install(uid: u32) -> Result<(), Error> {
     // A second ordinary binary, not setuid; the private daemon owns privileges.
     atomic(Path::new("/usr/local/bin/snow-client"), &binary, 0o755)?;
     atomic(
-        Path::new("/etc/snow-client/owner.conf"),
-        format!("SNOW_CLIENT_OWNER_UID={uid}\n").as_bytes(),
-        0o600,
-    )?;
-    atomic(
         Path::new("/etc/systemd/system/snow-clientd.service"),
         DAEMON_UNIT.as_bytes(),
         0o644,
@@ -242,15 +305,7 @@ pub fn install(uid: u32) -> Result<(), Error> {
         fs::set_permissions(directory, fs::Permissions::from_mode(0o755))
             .map_err(|_| Error::Storage)?;
     }
-    if !Command::new("/usr/bin/systemctl")
-        .arg("daemon-reload")
-        .status()
-        .map_err(|_| Error::Storage)?
-        .success()
-    {
-        return Err(Error::Backend);
-    }
-    Ok(())
+    systemctl(&["daemon-reload"])
 }
 
 #[cfg(test)]
